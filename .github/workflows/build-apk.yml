@@ -1,10 +1,9 @@
 name: Build APK
 
 on:
-  push:
-    branches: [ main, 'vibe/**' ]
   pull_request:
     branches: [ main ]
+    types: [ opened, synchronize, reopened ]
   workflow_dispatch:
 
 jobs:
