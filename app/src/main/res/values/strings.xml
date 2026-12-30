@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PDF Editor</string>
+    <string name="app_name">Documents Editor</string>
     
     <!-- Content descriptions pour les boutons de la TopAppBar -->
     <string name="cd_close">Fermer</string>

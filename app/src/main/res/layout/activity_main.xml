@@ -219,7 +219,7 @@
             android:background="@color/page_background">
 
             <!-- Custom View pour le dessin -->
-            <com.example.pdfeditor.DrawingView
+            <org.marc.documents.editor.DrawingView
                 android:id="@+id/drawingView"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />

@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.pdfeditor"
+    namespace = "org.marc.documents.editor"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.example.pdfeditor"
+        applicationId = "org.marc.documents.editor"
         minSdk = 26
         targetSdk = 34
         versionCode = 1

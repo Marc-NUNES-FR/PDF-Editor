@@ -1,4 +1,4 @@
-package com.example.pdfeditor
+package org.marc.documents.editor
 
 import android.graphics.Color
 import android.os.Bundle

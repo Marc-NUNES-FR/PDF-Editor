@@ -1,4 +1,4 @@
-package com.example.pdfeditor
+package org.marc.documents.editor
 
 import android.content.Context
 import android.graphics.Bitmap
