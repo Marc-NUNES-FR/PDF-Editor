@@ -65,6 +65,7 @@ class DrawingView @JvmOverloads constructor(
     private var pdfRenderer: PdfRenderer? = null
     private var pdfBitmap: Bitmap? = null
     private var currentPage: PdfRenderer.Page? = null
+    private var currentPageIndex = 0
     
     init {
         setLayerType(LAYER_TYPE_HARDWARE, null)
@@ -76,7 +77,8 @@ class DrawingView @JvmOverloads constructor(
             val parcelFileDescriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             pdfRenderer = PdfRenderer(parcelFileDescriptor)
             if (pdfRenderer!!.pageCount > 0) {
-                currentPage = pdfRenderer!!.openPage(0)
+                currentPageIndex = 0
+                currentPage = pdfRenderer!!.openPage(currentPageIndex)
                 renderPageToBitmap()
             }
         } catch (e: Exception) {
@@ -96,20 +98,20 @@ class DrawingView @JvmOverloads constructor(
 
     fun nextPage() {
         val renderer = pdfRenderer ?: return
-        val currentPageIndex = renderer.getPageIndex(currentPage)
         if (currentPageIndex < renderer.pageCount - 1) {
             currentPage?.close()
-            currentPage = renderer.openPage(currentPageIndex + 1)
+            currentPageIndex++
+            currentPage = renderer.openPage(currentPageIndex)
             renderPageToBitmap()
         }
     }
 
     fun previousPage() {
         val renderer = pdfRenderer ?: return
-        val currentPageIndex = renderer.getPageIndex(currentPage)
         if (currentPageIndex > 0) {
             currentPage?.close()
-            currentPage = renderer.openPage(currentPageIndex - 1)
+            currentPageIndex--
+            currentPage = renderer.openPage(currentPageIndex)
             renderPageToBitmap()
         }
     }
