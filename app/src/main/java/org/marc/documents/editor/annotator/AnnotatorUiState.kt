@@ -9,6 +9,7 @@ import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BorderColor
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatUnderlined
 import androidx.compose.material.icons.outlined.Gesture
@@ -54,6 +55,7 @@ enum class AnnotationTool(val label: String, val icon: ImageVector) {
     HIGHLIGHTER("Surligneur", Icons.Outlined.BorderColor),
     ERASER("Gomme", Icons.Outlined.CleaningServices),
     LASSO("Sélection lasso", Icons.Outlined.Gesture),
+    SELECT_RECT("Sélection carré", Icons.Outlined.Crop),
     TEXT("Texte", Icons.Outlined.TextFields),
     MEASURE("Mesurer", Icons.Outlined.Straighten),
     REDACT("Rédiger", Icons.Outlined.HideSource)
@@ -162,6 +164,7 @@ data class AnnotatorUiState(
             AnnotationTool.NOTE,
             AnnotationTool.CALLOUT,
             AnnotationTool.LASSO,
+            AnnotationTool.SELECT_RECT,
             AnnotationTool.HIGHLIGHTER,
             AnnotationTool.STRIKE,
             AnnotationTool.SQUIGGLY

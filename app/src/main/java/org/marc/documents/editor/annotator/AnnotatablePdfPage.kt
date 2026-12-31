@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,6 +88,7 @@ fun AnnotationTool.strokeStyle(): StrokeStyle = when (this) {
     AnnotationTool.MEASURE -> StrokeStyle.MEASURE
     AnnotationTool.REDACT -> StrokeStyle.REDACT
     AnnotationTool.LASSO -> StrokeStyle.LASSO
+    AnnotationTool.SELECT_RECT -> StrokeStyle.LASSO // même rendu, rectangle
 }
 
 @OptIn(ExperimentalTextApi::class)
@@ -124,10 +126,22 @@ fun AnnotatablePdfPage(
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
+    // Bucket de qualité : 1 = normal, 2 = zoomé, 4 = zoomé fort (cap pour éviter OOM)
+    var qualityBucket by remember { mutableIntStateOf(1) }
     val transformableState = rememberTransformableState { zoom, pan, _ ->
         scale = (zoom * scale).coerceIn(0.5f, 5f)
         offsetX += pan.x
         offsetY += pan.y
+    }
+
+    // Mettre à jour le bucket de qualité selon le niveau de zoom
+    LaunchedEffect(scale) {
+        val newBucket = when {
+            scale >= 3f -> 4
+            scale >= 1.5f -> 2
+            else -> 1
+        }
+        if (newBucket != qualityBucket) qualityBucket = newBucket
     }
 
     val pageBackgroundColor = when (backgroundMode) {
@@ -135,12 +149,19 @@ fun AnnotatablePdfPage(
         PageBackgroundMode.SEPIA -> Color(0xFFF5F0E1)
     }
 
+    // Reset quand on change de document ou de page
     LaunchedEffect(uri, pageIndex) {
-        bitmap = null
-        error = null
         scale = 1f
         offsetX = 0f
         offsetY = 0f
+        qualityBucket = 1
+        bitmap = null
+        error = null
+    }
+
+    // Rendre la page à la résolution adaptée au bucket de qualité
+    LaunchedEffect(uri, pageIndex, qualityBucket) {
+        error = null
         withContext(Dispatchers.IO) {
             var pfd: ParcelFileDescriptor? = null
             try {
@@ -158,7 +179,8 @@ fun AnnotatablePdfPage(
                     val safeIndex = pageIndex.coerceIn(0, renderer.pageCount - 1)
                     val page = renderer.openPage(safeIndex)
                     try {
-                        val maxDimension = 2048
+                        // QualitéAdaptative : plus on zoome, plus on rend en haute résolution
+                        val maxDimension = (2048 * qualityBucket).coerceAtMost(4096)
                         val renderScale = minOf(1f, maxDimension.toFloat() / page.width, maxDimension.toFloat() / page.height)
                         val renderWidth = (page.width * renderScale).toInt().coerceAtLeast(1)
                         val renderHeight = (page.height * renderScale).toInt().coerceAtLeast(1)
@@ -406,14 +428,29 @@ fun AnnotatablePdfPage(
                                 onDrag = { change, _ -> currentPoints = currentPoints + change.position },
                                 onDragEnd = {
                                     if (currentPoints.size >= 2) {
-                                        if (strokeStyle == StrokeStyle.LASSO && currentPoints.size >= 3) {
-                                            onLassoComplete(currentPoints)
-                                        } else if (strokeStyle != StrokeStyle.LASSO) {
-                                            val path = Path().apply {
-                                                moveTo(currentPoints.first().x, currentPoints.first().y)
-                                                currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                                        when (currentTool) {
+                                            AnnotationTool.SELECT_RECT -> {
+                                                // Rectangle à partir du point de départ et du point final
+                                                val start = currentPoints.first()
+                                                val end = currentPoints.last()
+                                                val rect = listOf(
+                                                    start,
+                                                    Offset(end.x, start.y),
+                                                    end,
+                                                    Offset(start.x, end.y)
+                                                )
+                                                onLassoComplete(rect)
                                             }
-                                            onStrokeComplete(path)
+                                            AnnotationTool.LASSO -> {
+                                                if (currentPoints.size >= 3) onLassoComplete(currentPoints)
+                                            }
+                                            else -> {
+                                                val path = Path().apply {
+                                                    moveTo(currentPoints.first().x, currentPoints.first().y)
+                                                    currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                                                }
+                                                onStrokeComplete(path)
+                                            }
                                         }
                                     }
                                     currentPoints = emptyList()
@@ -450,11 +487,26 @@ fun AnnotatablePdfPage(
                         }
                     }
 
-                    // Lasso en cours
-                    if (strokeStyle == StrokeStyle.LASSO && currentPoints.size >= 2) {
+                    // Lasso / sélection en cours
+                    if ((strokeStyle == StrokeStyle.LASSO) && currentPoints.size >= 2) {
                         val path = Path().apply {
-                            moveTo(currentPoints.first().x, currentPoints.first().y)
-                            currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                            if (currentTool == AnnotationTool.SELECT_RECT) {
+                                // Rectangle depuis le point de départ au point actuel
+                                val start = currentPoints.first()
+                                val end = currentPoints.last()
+                                addRect(
+                                    androidx.compose.ui.geometry.Rect(
+                                        offset = Offset(minOf(start.x, end.x), minOf(start.y, end.y)),
+                                        size = androidx.compose.ui.geometry.Size(
+                                            kotlin.math.abs(end.x - start.x),
+                                            kotlin.math.abs(end.y - start.y)
+                                        )
+                                    )
+                                )
+                            } else {
+                                moveTo(currentPoints.first().x, currentPoints.first().y)
+                                currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                            }
                         }
                         drawPath(
                             path = path,
