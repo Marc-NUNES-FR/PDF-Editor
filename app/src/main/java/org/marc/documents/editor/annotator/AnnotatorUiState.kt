@@ -30,8 +30,13 @@ enum class ReaderMode(val label: String) {
     VIEW("Afficher"),
     ANNOTATE("Annoter"),
     DRAW("Dessiner"),
+    INSERT("Insérer"),
+    MEASURE("Mesurer"),
+    STYLES("Stylos"),
     FILL_AND_SIGN("Remplir et signer"),
-    CONVERT("Convertir")
+    FORM_PREPARE("Préparer le formulaire"),
+    CONVERT("Convertir"),
+    REDACT("Rédiger")
 }
 
 enum class AnnotationTool(val label: String, val icon: ImageVector) {
