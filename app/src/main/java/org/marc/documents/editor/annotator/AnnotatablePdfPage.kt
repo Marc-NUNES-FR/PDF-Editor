@@ -1,6 +1,8 @@
 package org.marc.documents.editor.annotator
 
 import android.graphics.Bitmap
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -8,9 +10,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,36 +45,34 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import kotlin.math.max
 
 /** Style de dessin pour chaque outil. */
 enum class StrokeStyle {
-    SOLID,      // Stylo : trait opaque uniforme
-    HIGHLIGHT,  // Surligneur : trait épais semi-transparent
-    ERASER,     // Gomme : efface (couleur de fond)
-    UNDERLINE,  // Soulignement : ligne fine
-    STRIKE,     // Barré : ligne fine
-    NOTE,       // Note : icône à l endroit du clic
-    TEXT,       // Texte : ouverture du dialogue
-    MEASURE,    // Mesure : ligne avec distance affichée
-    REDACT      // Rédiger : rectangle noir opaque
+    SOLID, HIGHLIGHT, ERASER, UNDERLINE, STRIKE, NOTE, TEXT, MEASURE, REDACT
 }
 
 fun AnnotationTool.strokeStyle(): StrokeStyle = when (this) {
@@ -86,6 +88,7 @@ fun AnnotationTool.strokeStyle(): StrokeStyle = when (this) {
     AnnotationTool.LASSO -> StrokeStyle.SOLID
 }
 
+@OptIn(ExperimentalTextApi::class)
 @Composable
 fun AnnotatablePdfPage(
     uri: Uri,
@@ -108,12 +111,20 @@ fun AnnotatablePdfPage(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-
-    // Points du trait en cours — liste au lieu de Path mutable pour éviter
-    // les recompositions coûteuses à chaque point (cause du délai de 1s).
     var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+
+    // Zoom / pan
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    val transformableState = rememberTransformableState { zoom, pan, _ ->
+        scale = (zoom * scale).coerceIn(0.5f, 5f)
+        offsetX += pan.x
+        offsetY += pan.y
+    }
 
     val pageBackgroundColor = when (backgroundMode) {
         PageBackgroundMode.WHITE -> Color.White
@@ -123,6 +134,9 @@ fun AnnotatablePdfPage(
     LaunchedEffect(uri, pageIndex) {
         bitmap = null
         error = null
+        scale = 1f
+        offsetX = 0f
+        offsetY = 0f
         withContext(Dispatchers.IO) {
             var pfd: ParcelFileDescriptor? = null
             try {
@@ -141,15 +155,11 @@ fun AnnotatablePdfPage(
                     val page = renderer.openPage(safeIndex)
                     try {
                         val maxDimension = 2048
-                        val scale = minOf(
-                            1f,
-                            maxDimension.toFloat() / page.width,
-                            maxDimension.toFloat() / page.height
-                        )
-                        val renderWidth = (page.width * scale).toInt().coerceAtLeast(1)
-                        val renderHeight = (page.height * scale).toInt().coerceAtLeast(1)
+                        val renderScale = minOf(1f, maxDimension.toFloat() / page.width, maxDimension.toFloat() / page.height)
+                        val renderWidth = (page.width * renderScale).toInt().coerceAtLeast(1)
+                        val renderHeight = (page.height * renderScale).toInt().coerceAtLeast(1)
                         val bmp = Bitmap.createBitmap(renderWidth, renderHeight, Bitmap.Config.ARGB_8888)
-                        val matrix = android.graphics.Matrix().apply { postScale(scale, scale) }
+                        val matrix = android.graphics.Matrix().apply { postScale(renderScale, renderScale) }
                         page.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bitmap = bmp
                     } finally {
@@ -169,28 +179,27 @@ fun AnnotatablePdfPage(
     }
 
     val strokeStyle = currentTool.strokeStyle()
-    val isDrawingTool = strokeStyle != StrokeStyle.TEXT && strokeStyle != StrokeStyle.NOTE
+    val isDrawingTool = strokeStyle !in setOf(StrokeStyle.TEXT, StrokeStyle.NOTE)
+    val zoomEnabled = strokeStyle == StrokeStyle.TEXT || strokeStyle == StrokeStyle.NOTE ||
+            currentTool == AnnotationTool.LASSO ||
+            (strokeStyle == StrokeStyle.SOLID && currentTool == AnnotationTool.PEN && false)
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        when {
-            bitmap == null -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (error != null) "Erreur : $error" else "Chargement...")
-                }
-                return@BoxWithConstraints
+        if (bitmap == null) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(if (error != null) "Erreur : $error" else "Chargement...")
             }
+            return@BoxWithConstraints
         }
 
         val constraintWidth = maxWidth
         val constraintHeight = maxHeight
         val pdfWidth = bitmap!!.width.toFloat()
         val pdfHeight = bitmap!!.height.toFloat()
-        val scale = minOf(
-            constraintWidth.value / pdfWidth,
-            constraintHeight.value / pdfHeight
-        )
-        val pageWidthDp = (pdfWidth * scale).dp
-        val pageHeightDp = (pdfHeight * scale).dp
+        val fitScale = minOf(constraintWidth.value / pdfWidth, constraintHeight.value / pdfHeight)
+        val pageWidthDp = (pdfWidth * fitScale).dp
+        val pageHeightDp = (pdfHeight * fitScale).dp
 
         Box(
             modifier = Modifier
@@ -198,6 +207,15 @@ fun AnnotatablePdfPage(
                 .width(pageWidthDp)
                 .height(pageHeightDp)
                 .background(pageBackgroundColor)
+                .then(
+                    if (zoomEnabled) Modifier.transformable(transformableState) else Modifier
+                )
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offsetX
+                    translationY = offsetY
+                }
         ) {
             Image(
                 bitmap = bitmap!!.asImageBitmap(),
@@ -206,29 +224,53 @@ fun AnnotatablePdfPage(
                 contentScale = ContentScale.FillBounds
             )
 
-            // Zone de clic pour l'outil texte (en dessous des textes existants)
-            if (strokeStyle == StrokeStyle.TEXT) {
+            // Zone de tap unique pour texte/note — au-dessus de tout,
+            // avec hit-testing des textes existants.
+            if (strokeStyle == StrokeStyle.TEXT || strokeStyle == StrokeStyle.NOTE) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures { offset -> onTextRequest(offset) }
+                        .pointerInput(strokeStyle, annotations.texts) {
+                            detectTapGestures { tapOffset ->
+                                // Hit-testing : vérifier si le tap est sur un texte existant
+                                val hit = annotations.texts.firstOrNull { textAnn ->
+                                    val textLayout = textMeasurer.measure(
+                                        text = textAnn.text,
+                                        style = androidx.compose.ui.text.TextStyle(
+                                            fontSize = textAnn.textSizeSp.sp,
+                                            fontFamily = when (textAnn.fontFamily) {
+                                                "Serif" -> androidx.compose.ui.text.font.FontFamily.Serif
+                                                "Monospace" -> androidx.compose.ui.text.font.FontFamily.Monospace
+                                                else -> androidx.compose.ui.text.font.FontFamily.Default
+                                            },
+                                            fontWeight = if (textAnn.bold) androidx.compose.ui.text.font.FontWeight.Bold
+                                            else androidx.compose.ui.text.font.FontWeight.Normal,
+                                            fontStyle = if (textAnn.italic) androidx.compose.ui.text.font.FontStyle.Italic
+                                            else androidx.compose.ui.text.font.FontStyle.Normal
+                                        )
+                                    )
+                                    val rect = Rect(
+                                        offset = textAnn.position,
+                                        size = androidx.compose.ui.geometry.Size(
+                                            textLayout.size.width.toFloat(),
+                                            textLayout.size.height.toFloat()
+                                        )
+                                    )
+                                    rect.contains(tapOffset)
+                                }
+                                if (hit != null) {
+                                    onTextSelected(hit.id)
+                                } else if (strokeStyle == StrokeStyle.TEXT) {
+                                    onTextRequest(tapOffset)
+                                } else {
+                                    onNoteRequest(tapOffset)
+                                }
+                            }
                         }
                 )
             }
 
-            // Zone de clic pour les notes (tap place une note)
-            if (strokeStyle == StrokeStyle.NOTE) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures { offset -> onNoteRequest(offset) }
-                        }
-                )
-            }
-
-            // Annotations texte existantes
+            // Annotations texte existantes (visuelles uniquement, le tap est géré ci-dessus)
             annotations.texts.forEach { textAnn ->
                 val isSelected = textAnn.id == selectedTextId
                 Text(
@@ -250,11 +292,7 @@ fun AnnotatablePdfPage(
                         .then(
                             if (isSelected) Modifier
                                 .background(Color(0x220030AC))
-                                .border(
-                                    width = 1.dp,
-                                    color = Color(0xFF2563EB),
-                                    shape = RoundedCornerShape(2.dp)
-                                )
+                                .border(1.dp, Color(0xFF2563EB), RoundedCornerShape(2.dp))
                                 .pointerInput(textAnn.id) {
                                     var startPos = textAnn.position
                                     var totalDrag = Offset.Zero
@@ -271,7 +309,7 @@ fun AnnotatablePdfPage(
                                         onDragCancel = {}
                                     )
                                 }
-                            else Modifier.clickable { onTextSelected(textAnn.id) }
+                            else Modifier
                         )
                 )
 
@@ -286,11 +324,7 @@ fun AnnotatablePdfPage(
                             }
                             .clip(RoundedCornerShape(8.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant,
-                                RoundedCornerShape(8.dp)
-                            )
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -302,185 +336,166 @@ fun AnnotatablePdfPage(
                 }
             }
 
-            // Notes (icônes jaunes avec texte au survol/clic)
+            // Notes
             annotations.notes.forEach { note ->
                 Box(
                     modifier = Modifier
                         .offset { intOffset(note.position.x, note.position.y) }
                         .size(28.dp)
                         .background(note.color, RoundedCornerShape(50))
-                        .border(1.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(50))
-                        .clickable {
-                            // Afficher le contenu de la note — pour l'instant on utilise un Toast
-                            android.widget.Toast.makeText(
-                                context,
-                                note.note.ifBlank { "Note vide" },
-                                android.widget.Toast.LENGTH_LONG
-                            ).show()
-                        },
+                        .border(1.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(50)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "💬",
-                        fontSize = 14.sp
-                    )
+                    Text(text = "💬", fontSize = 14.sp)
                 }
             }
 
-            // Calque de dessin
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(currentTool, isDrawingTool) {
-                        if (!isDrawingTool) return@pointerInput
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                currentPoints = listOf(offset)
-                            },
-                            onDrag = { change, _ ->
-                                currentPoints = currentPoints + change.position
-                            },
-                            onDragEnd = {
-                                if (currentPoints.size >= 2) {
-                                    val path = Path().apply {
-                                        moveTo(currentPoints.first().x, currentPoints.first().y)
-                                        currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+            // Calque de dessin avec vraie gomme (saveLayer + PorterDuff CLEAR)
+            if (isDrawingTool) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(currentTool) {
+                            detectDragGestures(
+                                onDragStart = { offset -> currentPoints = listOf(offset) },
+                                onDrag = { change, _ -> currentPoints = currentPoints + change.position },
+                                onDragEnd = {
+                                    if (currentPoints.size >= 2) {
+                                        val path = Path().apply {
+                                            moveTo(currentPoints.first().x, currentPoints.first().y)
+                                            currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                                        }
+                                        onStrokeComplete(path)
                                     }
-                                    onStrokeComplete(path)
-                                }
-                                currentPoints = emptyList()
-                            },
-                            onDragCancel = {
-                                currentPoints = emptyList()
-                            }
-                        )
-                    }
-            ) {
-                // Annotations de traits existantes
-                annotations.strokes.forEach { stroke ->
-                    val color = when {
-                        stroke.isEraser -> pageBackgroundColor
-                        stroke.isHighlighter -> stroke.color.copy(alpha = 0.4f)
-                        else -> stroke.color
-                    }
-                    drawPath(
-                        path = stroke.path,
-                        color = color,
-                        style = Stroke(
-                            width = stroke.strokeWidth,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
-                        )
-                    )
-                }
+                                    currentPoints = emptyList()
+                                },
+                                onDragCancel = { currentPoints = emptyList() }
+                            )
+                        }
+                ) {
+                    drawIntoCanvas { composeCanvas ->
+                        val c = composeCanvas.nativeCanvas
+                        c.saveLayer(null, null, android.graphics.Canvas.ALL_SAVE_FLAG)
 
-                // Trait en cours — style adapté à l'outil
-                if (currentPoints.size >= 2) {
-                    val path = Path().apply {
-                        moveTo(currentPoints.first().x, currentPoints.first().y)
-                        currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
-                    }
-                    when (strokeStyle) {
-                        StrokeStyle.SOLID -> drawPath(
-                            path = path,
-                            color = toolStyle.color,
-                            style = Stroke(
-                                width = strokeWidthPx,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
-                            )
+                        fun androidColor(color: Color): Int = android.graphics.Color.argb(
+                            (color.alpha * 255).toInt(),
+                            (color.red * 255).toInt(),
+                            (color.green * 255).toInt(),
+                            (color.blue * 255).toInt()
                         )
-                        StrokeStyle.HIGHLIGHT -> drawPath(
-                            path = path,
-                            color = toolStyle.color.copy(alpha = 0.4f),
-                            style = Stroke(
-                                width = strokeWidthPx * 3,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
-                            )
-                        )
-                        StrokeStyle.ERASER -> drawPath(
-                            path = path,
-                            color = pageBackgroundColor,
-                            style = Stroke(
-                                width = strokeWidthPx * 4,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
-                            )
-                        )
-                        StrokeStyle.UNDERLINE -> {
-                            // Ligne fine au "bas" du trait (offset vertical)
-                            drawPath(
-                                path = path,
-                                color = toolStyle.color,
-                                style = Stroke(
-                                    width = 2.dp.toPx(),
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
-                                )
-                            )
-                        }
-                        StrokeStyle.STRIKE -> drawPath(
-                            path = path,
-                            color = toolStyle.color,
-                            style = Stroke(
-                                width = 2.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
-                            )
-                        )
-                        StrokeStyle.MEASURE -> {
-                            // Ligne de mesure avec extrémités
-                            val start = currentPoints.first()
-                            val end = currentPoints.last()
-                            drawLine(
-                                color = toolStyle.color,
-                                start = start,
-                                end = end,
-                                strokeWidth = 2.dp.toPx()
-                            )
-                            // Points aux extrémités
-                            drawCircle(toolStyle.color, 6.dp.toPx(), start)
-                            drawCircle(toolStyle.color, 6.dp.toPx(), end)
-                            // Distance au milieu
-                            val distancePx = kotlin.math.hypot(end.x - start.x, end.y - start.y)
-                            val distanceDp = with(density) { distancePx.toDp() }
-                            val midX = (start.x + end.x) / 2f
-                            val midY = (start.y + end.y) / 2f
+
+                        // Strokes normaux
+                        annotations.strokes.filter { !it.isEraser }.forEach { stroke ->
                             val paint = android.graphics.Paint().apply {
-                                color = android.graphics.Color.argb(
-                                    (toolStyle.color.alpha * 255).toInt(),
-                                    (toolStyle.color.red * 255).toInt(),
-                                    (toolStyle.color.green * 255).toInt(),
-                                    (toolStyle.color.blue * 255).toInt()
-                                )
-                                textSize = with(density) { 14.sp.toPx() }
                                 isAntiAlias = true
+                                style = android.graphics.Paint.Style.STROKE
+                                strokeWidth = stroke.strokeWidth
+                                strokeCap = android.graphics.Paint.Cap.ROUND
+                                strokeJoin = android.graphics.Paint.Join.ROUND
+                                color = androidColor(if (stroke.isHighlighter) stroke.color.copy(alpha = 0.4f) else stroke.color)
                             }
-                            drawContext.canvas.nativeCanvas.drawText(
-                                "${distanceDp.value.toInt()} dp",
-                                midX,
-                                midY - 10.dp.toPx(),
-                                paint
-                            )
+                            c.drawPath(stroke.path.asAndroidPath(), paint)
                         }
-                        StrokeStyle.REDACT -> {
-                            // Couverture noire opaque (rédaction)
-                            drawPath(
-                                path = path,
-                                color = Color.Black,
-                                style = Stroke(
-                                    width = strokeWidthPx * 6,
-                                    cap = StrokeCap.Square,
-                                    join = StrokeJoin.Miter
-                                )
-                            )
+
+                        // Gommes : CLEAR dans le layer → révèle le PDF
+                        annotations.strokes.filter { it.isEraser }.forEach { stroke ->
+                            val paint = android.graphics.Paint().apply {
+                                isAntiAlias = true
+                                style = android.graphics.Paint.Style.STROKE
+                                strokeWidth = stroke.strokeWidth * 4
+                                strokeCap = android.graphics.Paint.Cap.ROUND
+                                strokeJoin = android.graphics.Paint.Join.ROUND
+                                xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                            }
+                            c.drawPath(stroke.path.asAndroidPath(), paint)
                         }
-                        else -> drawPath(
-                            path = path,
-                            color = toolStyle.color,
-                            style = Stroke(width = strokeWidthPx)
-                        )
+
+                        // Trait en cours
+                        if (currentPoints.size >= 2) {
+                            val path = Path().apply {
+                                moveTo(currentPoints.first().x, currentPoints.first().y)
+                                currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                            }
+                            when (strokeStyle) {
+                                StrokeStyle.ERASER -> {
+                                    val paint = android.graphics.Paint().apply {
+                                        isAntiAlias = true
+                                        style = android.graphics.Paint.Style.STROKE
+                                        strokeWidth = strokeWidthPx * 4
+                                        strokeCap = android.graphics.Paint.Cap.ROUND
+                                        strokeJoin = android.graphics.Paint.Join.ROUND
+                                        xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                                    }
+                                    c.drawPath(path.asAndroidPath(), paint)
+                                }
+                                StrokeStyle.HIGHLIGHT -> {
+                                    val paint = android.graphics.Paint().apply {
+                                        isAntiAlias = true
+                                        style = android.graphics.Paint.Style.STROKE
+                                        strokeWidth = strokeWidthPx * 3
+                                        strokeCap = android.graphics.Paint.Cap.ROUND
+                                        strokeJoin = android.graphics.Paint.Join.ROUND
+                                        color = androidColor(toolStyle.color.copy(alpha = 0.4f))
+                                    }
+                                    c.drawPath(path.asAndroidPath(), paint)
+                                }
+                                StrokeStyle.REDACT -> {
+                                    val paint = android.graphics.Paint().apply {
+                                        isAntiAlias = true
+                                        style = android.graphics.Paint.Style.STROKE
+                                        strokeWidth = strokeWidthPx * 6
+                                        strokeCap = android.graphics.Paint.Cap.SQUARE
+                                        strokeJoin = android.graphics.Paint.Join.MITER
+                                        color = android.graphics.Color.BLACK
+                                    }
+                                    c.drawPath(path.asAndroidPath(), paint)
+                                }
+                                StrokeStyle.MEASURE -> {
+                                    val start = currentPoints.first()
+                                    val end = currentPoints.last()
+                                    val paint = android.graphics.Paint().apply {
+                                        isAntiAlias = true
+                                        style = android.graphics.Paint.Style.STROKE
+                                        strokeWidth = 2.dp.toPx()
+                                        strokeCap = android.graphics.Paint.Cap.ROUND
+                                        color = androidColor(toolStyle.color)
+                                    }
+                                    c.drawLine(start.x, start.y, end.x, end.y, paint)
+                                    val dotPaint = android.graphics.Paint().apply {
+                                        isAntiAlias = true
+                                        color = androidColor(toolStyle.color)
+                                    }
+                                    c.drawCircle(start.x, start.y, 6.dp.toPx(), dotPaint)
+                                    c.drawCircle(end.x, end.y, 6.dp.toPx(), dotPaint)
+                                    val distancePx = kotlin.math.hypot(end.x - start.x, end.y - start.y)
+                                    val distanceDp = with(density) { distancePx.toDp() }
+                                    val textPaint = android.graphics.Paint().apply {
+                                        isAntiAlias = true
+                                        color = androidColor(toolStyle.color)
+                                        textSize = with(density) { 14.sp.toPx() }
+                                    }
+                                    c.drawText(
+                                        "${distanceDp.value.toInt()} dp",
+                                        (start.x + end.x) / 2f,
+                                        (start.y + end.y) / 2f - 10.dp.toPx(),
+                                        textPaint
+                                    )
+                                }
+                                else -> {
+                                    val paint = android.graphics.Paint().apply {
+                                        isAntiAlias = true
+                                        style = android.graphics.Paint.Style.STROKE
+                                        strokeWidth = if (strokeStyle == StrokeStyle.UNDERLINE || strokeStyle == StrokeStyle.STRIKE) 2.dp.toPx() else strokeWidthPx
+                                        strokeCap = android.graphics.Paint.Cap.ROUND
+                                        strokeJoin = android.graphics.Paint.Join.ROUND
+                                        color = androidColor(toolStyle.color)
+                                    }
+                                    c.drawPath(path.asAndroidPath(), paint)
+                                }
+                            }
+                        }
+
+                        c.restore()
                     }
                 }
             }
