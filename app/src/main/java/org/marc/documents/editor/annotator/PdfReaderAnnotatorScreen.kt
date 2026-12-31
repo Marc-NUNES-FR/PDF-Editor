@@ -296,6 +296,7 @@ fun PdfReaderAnnotatorRoute(
                         onDeleteText = { id ->
                             viewModel.deleteTextAnnotation(activeTab.id, activeTab.currentPage, id)
                         },
+                        interactionsEnabled = state.mode != ReaderMode.VIEW,
                         modifier = Modifier.fillMaxSize()
                     )
                     // Message d'aide selon l'outil actif

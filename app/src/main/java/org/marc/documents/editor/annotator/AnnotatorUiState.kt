@@ -53,7 +53,6 @@ enum class AnnotationTool(val label: String, val icon: ImageVector) {
     STRIKE("Barré", Icons.Outlined.StrikethroughS),
     HIGHLIGHTER("Surligneur", Icons.Outlined.BorderColor),
     ERASER("Gomme", Icons.Outlined.CleaningServices),
-    LASSO("Sélection lasso", Icons.Outlined.Gesture),
     TEXT("Texte", Icons.Outlined.TextFields),
     MEASURE("Mesurer", Icons.Outlined.Straighten),
     REDACT("Rédiger", Icons.Outlined.HideSource)

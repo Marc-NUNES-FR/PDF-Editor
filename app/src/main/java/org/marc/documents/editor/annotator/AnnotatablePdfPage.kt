@@ -85,7 +85,6 @@ fun AnnotationTool.strokeStyle(): StrokeStyle = when (this) {
     AnnotationTool.TEXT -> StrokeStyle.TEXT
     AnnotationTool.MEASURE -> StrokeStyle.MEASURE
     AnnotationTool.REDACT -> StrokeStyle.REDACT
-    AnnotationTool.LASSO -> StrokeStyle.SOLID
 }
 
 @OptIn(ExperimentalTextApi::class)
@@ -107,6 +106,7 @@ fun AnnotatablePdfPage(
     onDuplicateText: (String) -> Unit = {},
     onRotateText: (String) -> Unit = {},
     onDeleteText: (String) -> Unit = {},
+    interactionsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -179,11 +179,15 @@ fun AnnotatablePdfPage(
     }
 
     val strokeStyle = currentTool.strokeStyle()
-    val isDrawingTool = strokeStyle !in setOf(StrokeStyle.TEXT, StrokeStyle.NOTE)
-    val zoomEnabled = strokeStyle == StrokeStyle.TEXT || strokeStyle == StrokeStyle.NOTE ||
-            currentTool == AnnotationTool.LASSO ||
-            (strokeStyle == StrokeStyle.SOLID && currentTool == AnnotationTool.PEN && false)
+    val isDrawingTool = interactionsEnabled && strokeStyle !in setOf(StrokeStyle.TEXT, StrokeStyle.NOTE)
+    val tapEnabled = interactionsEnabled && strokeStyle in setOf(StrokeStyle.TEXT, StrokeStyle.NOTE)
+    val zoomEnabled = interactionsEnabled && (strokeStyle == StrokeStyle.TEXT || strokeStyle == StrokeStyle.NOTE)
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
+
+    // Vider le trait en cours au changement d'outil
+    LaunchedEffect(currentTool) {
+        currentPoints = emptyList()
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         if (bitmap == null) {
@@ -204,9 +208,6 @@ fun AnnotatablePdfPage(
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
-                .width(pageWidthDp)
-                .height(pageHeightDp)
-                .background(pageBackgroundColor)
                 .then(
                     if (zoomEnabled) Modifier.transformable(transformableState) else Modifier
                 )
@@ -216,6 +217,9 @@ fun AnnotatablePdfPage(
                     translationX = offsetX
                     translationY = offsetY
                 }
+                .width(pageWidthDp)
+                .height(pageHeightDp)
+                .background(pageBackgroundColor)
         ) {
             Image(
                 bitmap = bitmap!!.asImageBitmap(),
@@ -226,7 +230,7 @@ fun AnnotatablePdfPage(
 
             // Zone de tap unique pour texte/note — au-dessus de tout,
             // avec hit-testing des textes existants.
-            if (strokeStyle == StrokeStyle.TEXT || strokeStyle == StrokeStyle.NOTE) {
+            if (tapEnabled) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -290,7 +294,7 @@ fun AnnotatablePdfPage(
                         .offset { intOffset(textAnn.position.x, textAnn.position.y) }
                         .graphicsLayer { rotationZ = textAnn.rotationDegrees }
                         .then(
-                            if (isSelected) Modifier
+                            if (isSelected && interactionsEnabled) Modifier
                                 .background(Color(0x220030AC))
                                 .border(1.dp, Color(0xFF2563EB), RoundedCornerShape(2.dp))
                                 .pointerInput(textAnn.id) {
