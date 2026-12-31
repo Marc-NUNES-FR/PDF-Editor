@@ -80,5 +80,8 @@ dependencies {
     // ML Kit Document Scanner
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     
+    // PDFBox-Android : extraction de texte avec positions (pour surligner/barrer le texte PDF)
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

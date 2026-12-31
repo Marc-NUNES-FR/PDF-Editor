@@ -20,10 +20,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.marc.documents.editor.pdf.PdfPageText
+import org.marc.documents.editor.pdf.PdfTextExtractor
 import java.util.UUID
 
 enum class ReaderMode(val label: String) {
@@ -98,7 +103,19 @@ data class TextAnnotation(
 
 data class PageAnnotations(
     val strokes: List<StrokeAnnotation> = emptyList(),
-    val texts: List<TextAnnotation> = emptyList()
+    val texts: List<TextAnnotation> = emptyList(),
+    val textRegions: List<TextRegionAnnotation> = emptyList()
+)
+
+enum class TextMarkType { HIGHLIGHT, UNDERLINE, STRIKE }
+
+/** Marquage (surlignage/soulignement/barré) appliqué à une ligne de texte du PDF. */
+data class TextRegionAnnotation(
+    val id: String = UUID.randomUUID().toString(),
+    val pageIndex: Int,
+    val lineIndex: Int,
+    val type: TextMarkType,
+    val color: Color
 )
 
 data class AnnotatorUiState(
@@ -114,6 +131,8 @@ data class AnnotatorUiState(
     val hiddenToolsByMode: Map<ReaderMode, Set<AnnotationTool>> = emptyMap(),
     /** Annotation texte actuellement sélectionnée (pour édition/déplacement) */
     val selectedTextAnnotationId: String? = null,
+    /** Texte extrait des PDF par onglet (tabId -> pages avec lignes et zones) */
+    val pdfPagesText: Map<String, List<PdfPageText>> = emptyMap(),
     /** Annotations par onglet : tabId -> pageIndex -> annotations */
     val annotationsByTab: Map<String, Map<Int, PageAnnotations>> = emptyMap()
 ) {
@@ -159,6 +178,22 @@ class AnnotatorViewModel : ViewModel() {
                 tabs = state.tabs + newTab,
                 activeTabId = newTab.id
             )
+        }
+        extractPdfText(context, newTab.id, uri)
+    }
+
+    /** Extrait le texte du PDF en arrière-plan pour les marquages de texte. */
+    fun extractPdfText(context: Context, tabId: String, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pages = try {
+                PdfTextExtractor.extract(context, uri)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                emptyList()
+            }
+            _uiState.update { state ->
+                state.copy(pdfPagesText = state.pdfPagesText + (tabId to pages))
+            }
         }
     }
 
@@ -312,6 +347,35 @@ class AnnotatorViewModel : ViewModel() {
     fun rotateTextAnnotation(tabId: String, pageIndex: Int, id: String) {
         updateTextAnnotation(tabId, pageIndex, id) { ann ->
             ann.copy(rotationDegrees = (ann.rotationDegrees + 90f) % 360f)
+        }
+    }
+
+    /** Applique un marquage (surlignage/soulignement/barré) à une ligne de texte du PDF. */
+    fun addTextRegionAnnotation(
+        tabId: String,
+        pageIndex: Int,
+        lineIndex: Int,
+        type: TextMarkType,
+        color: Color
+    ) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            val newRegion = TextRegionAnnotation(
+                pageIndex = pageIndex,
+                lineIndex = lineIndex,
+                type = type,
+                color = color
+            )
+            val newPageAnns = pageAnns.copy(textRegions = pageAnns.textRegions + newRegion)
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
         }
     }
 

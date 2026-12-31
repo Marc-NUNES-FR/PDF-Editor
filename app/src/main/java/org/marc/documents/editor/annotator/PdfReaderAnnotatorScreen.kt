@@ -217,6 +217,7 @@ fun PdfReaderAnnotatorRoute(
                         currentTool = state.selectedTool,
                         toolStyle = state.toolStyle,
                         selectedTextId = state.selectedTextAnnotationId,
+                        pdfPageText = state.pdfPagesText[activeTab.id]?.getOrNull(activeTab.currentPage),
                         onStrokeComplete = { path ->
                             val isEraser = state.selectedTool == AnnotationTool.ERASER
                             val isHighlighter = state.selectedTool == AnnotationTool.HIGHLIGHTER
@@ -258,6 +259,21 @@ fun PdfReaderAnnotatorRoute(
                         },
                         onDeleteText = { id ->
                             viewModel.deleteTextAnnotation(activeTab.id, activeTab.currentPage, id)
+                        },
+                        onTextRegionMark = { lineIndex ->
+                            val markType = when (state.selectedTool) {
+                                AnnotationTool.HIGHLIGHTER -> TextMarkType.HIGHLIGHT
+                                AnnotationTool.STRIKE -> TextMarkType.STRIKE
+                                AnnotationTool.SQUIGGLY -> TextMarkType.UNDERLINE
+                                else -> TextMarkType.HIGHLIGHT
+                            }
+                            viewModel.addTextRegionAnnotation(
+                                tabId = activeTab.id,
+                                pageIndex = activeTab.currentPage,
+                                lineIndex = lineIndex,
+                                type = markType,
+                                color = state.toolStyle.color
+                            )
                         },
                         modifier = Modifier.fillMaxSize()
                     )

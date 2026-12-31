@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -67,6 +68,7 @@ fun AnnotatablePdfPage(
     currentTool: AnnotationTool,
     toolStyle: ToolStyle,
     selectedTextId: String? = null,
+    pdfPageText: org.marc.documents.editor.pdf.PdfPageText? = null,
     onStrokeComplete: (Path) -> Unit,
     onTextRequest: (Offset) -> Unit,
     onTextSelected: (String?) -> Unit = {},
@@ -75,6 +77,7 @@ fun AnnotatablePdfPage(
     onDuplicateText: (String) -> Unit = {},
     onRotateText: (String) -> Unit = {},
     onDeleteText: (String) -> Unit = {},
+    onTextRegionMark: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -245,9 +248,63 @@ fun AnnotatablePdfPage(
                 }
             }
 
-            // Calque de dessin par-dessus la page
+            // Marquages de texte PDF (surlignage/soulignement/barré) +
+            // detection de tap sur une ligne de texte quand l'outil de marquage est actif
             Canvas(
                 modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(currentTool, pdfPageText) {
+                        val markType = when (currentTool) {
+                            AnnotationTool.HIGHLIGHTER -> TextMarkType.HIGHLIGHT
+                            AnnotationTool.STRIKE -> TextMarkType.STRIKE
+                            AnnotationTool.SQUIGGLY -> TextMarkType.UNDERLINE
+                            else -> null
+                        }
+                        val pageText = pdfPageText
+                        if (markType == null || pageText == null) return@pointerInput
+                        detectTapGestures { offset ->
+                            val lines = pageText.lines
+                            val hitIndex = lines.indexOfFirst { line ->
+                                val left = line.left * this.size.width
+                                val top = line.top * this.size.height
+                                val right = line.right * this.size.width
+                                val bottom = line.bottom * this.size.height
+                                offset.x in left..right && offset.y in top..bottom
+                            }
+                            if (hitIndex >= 0) onTextRegionMark(hitIndex)
+                        }
+                    }
+            ) {
+                annotations.textRegions.forEach { region ->
+                    val line = pdfPageText?.lines?.getOrNull(region.lineIndex) ?: return@forEach
+                    val left = line.left * size.width
+                    val top = line.top * size.height
+                    val right = line.right * size.width
+                    val bottom = line.bottom * size.height
+                    when (region.type) {
+                        TextMarkType.HIGHLIGHT -> drawRect(
+                            color = region.color.copy(alpha = 0.4f),
+                            topLeft = Offset(left, top),
+                            size = androidx.compose.ui.geometry.Size(right - left, bottom - top)
+                        )
+                        TextMarkType.UNDERLINE -> drawLine(
+                            color = region.color,
+                            start = Offset(left, bottom),
+                            end = Offset(right, bottom),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                        TextMarkType.STRIKE -> drawLine(
+                            color = region.color,
+                            start = Offset(left, (top + bottom) / 2f),
+                            end = Offset(right, (top + bottom) / 2f),
+                            strokeWidth = 2.dp.toPx()
+                        )
+                    }
+                }
+            }
+
+            // Calque de dessin par-dessus la page
+            Canvas(                modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(currentTool, isDrawingTool) {
                         if (!isDrawingTool) return@pointerInput
