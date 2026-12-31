@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Documents Editor</string>
+    
+    <!-- Content descriptions pour les boutons de la TopAppBar -->
+    <string name="cd_close">Fermer</string>
+    <string name="cd_undo">Annuler</string>
+    <string name="cd_redo">Refaire</string>
+    <string name="cd_text">Texte</string>
+    <string name="cd_pen">Stylo</string>
+    <string name="cd_highlighter">Surligneur</string>
+    <string name="cd_eraser">Gomme</string>
+    <string name="cd_search">Rechercher</string>
+    <string name="cd_menu">Menu</string>
+    
+    <!-- Couleurs -->
+    <string name="color_black">Noir</string>
+    <string name="color_blue">Bleu</string>
+    <string name="color_red">Rouge</string>
+    <string name="color_yellow">Jaune</string>
+    
+    <!-- Barre de propriétés -->
+    <string name="stroke_width">Épaisseur du trait</string>
+    
+    <!-- Messages -->
+    <string name="error_generic">Une erreur est survenue</string>
+</resources>

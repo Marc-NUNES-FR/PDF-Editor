@@ -1,0 +1,50 @@
+name: Greetings
+
+on:
+  schedule:
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  greeting:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Accueillir les nouveaux contributeurs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          issue_message="Bienvenue 👋 Merci d'avoir ouvert votre première issue sur ce dépôt. N'hésitez pas à ajouter des détails (étapes de reproduction, version, appareil) pour faciliter l'analyse."
+          pr_message="Bienvenue 👋 Merci pour votre première pull request. Un mainteneur la relira dès que possible ; vérifiez que la CI passe bien au vert."
+
+          since=$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          items=$(gh api "repos/$GITHUB_REPOSITORY/issues?since=$since&state=all" \
+            --jq '.[] | select(.pull_request == null or .pull_request) | "\(if .pull_request then "pr" else "issue" end)\t\(.number)\t\(.user.login)"')
+
+          while IFS=$'\t' read -r kind number author; do
+            [ -z "$number" ] && continue
+            if [ "$author" = "github-actions[bot]" ]; then
+              continue
+            fi
+            already=$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
+              --jq '[.[] | select(.user.login == "github-actions[bot]")] | length')
+            if [ "$already" -gt 0 ]; then
+              echo "$kind #$number ($author) : déjà accueilli, ignoré."
+              continue
+            fi
+
+            if [ "$kind" = "pr" ]; then
+              message="$pr_message"
+            else
+              message="$issue_message"
+            fi
+
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$message" >/dev/null
+            echo "$kind #$number ($author) : message de bienvenue posté."
+          done <<< "$items"
