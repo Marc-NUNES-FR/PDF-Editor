@@ -47,18 +47,30 @@ fun resolveFileKind(fileName: String, mimeType: String?): FileKind {
     }
 }
 
-/** MIME types acceptés par le sélecteur de fichiers (tous les documents courants). */
+/** MIME types acceptés par le sélecteur de fichiers — uniquement les formats supportés. */
 val supportedMimeTypes = arrayOf(
     "application/pdf",
     "image/*",
-    "text/*",
+    "text/plain",
+    "text/markdown",
     "application/msword",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.ms-excel",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/vnd.ms-powerpoint",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "application/zip",
-    "application/x-zip-compressed",
-    "application/octet-stream" // fallback pour les fichiers sans MIME connu
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
+
+/** Extensions de fichiers supportées (fallback quand le MIME type est inconnu). */
+val supportedExtensions = setOf(
+    "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp",
+    "txt", "md", "csv", "json", "xml",
+    "docx", "xlsx"
+)
+
+/** Vérifie si un fichier est supporté par l'app. */
+fun isSupportedFile(fileName: String, mimeType: String?): Boolean {
+    val kind = resolveFileKind(fileName, mimeType)
+    return when (kind) {
+        FileKind.PDF, FileKind.IMAGE, FileKind.TEXT, FileKind.WORD, FileKind.EXCEL -> true
+        else -> false
+    }
+}

@@ -35,6 +35,16 @@ fun FileManagerScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         uri?.let {
+            val displayName = resolveDisplayName(context, it)
+            val mimeType = context.contentResolver.getType(it)
+            if (!isSupportedFile(displayName, mimeType)) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Format non supporté : $displayName",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                return@let
+            }
             // Prendre la permission persistable pour rouvrir le fichier après redémarrage
             try {
                 context.contentResolver.takePersistableUriPermission(
@@ -44,7 +54,7 @@ fun FileManagerScreen(
             } catch (_: Exception) { }
             viewModel.importPdf(
                 uri = it,
-                displayName = resolveDisplayName(context, it),
+                displayName = displayName,
                 sizeBytes = resolveSizeBytes(context, it)
             )
         }

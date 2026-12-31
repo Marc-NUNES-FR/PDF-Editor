@@ -14,6 +14,7 @@ import org.marc.documents.editor.annotator.PdfReaderAnnotatorRoute
 import org.marc.documents.editor.files.FileManagerScreen
 import org.marc.documents.editor.files.FileManagerViewModel
 import org.marc.documents.editor.files.FileKind
+import org.marc.documents.editor.files.ManagedDocumentItem
 import org.marc.documents.editor.files.resolveFileKind
 import org.marc.documents.editor.search.PdfSearchScreen
 import org.marc.documents.editor.search.PdfSearchViewModel
@@ -25,6 +26,11 @@ import org.marc.documents.editor.toolbox.ToolboxScreen
 import org.marc.documents.editor.toolbox.ToolboxViewModel
 import org.marc.documents.editor.ui.screens.GenericFileViewerScreen
 
+/** Fichier non-PDF en attente d'affichage (via navigation). */
+object PendingGenericFile {
+    var item: ManagedDocumentItem? = null
+}
+
 object AppRoutes {
     const val FILES = "files"
     const val READER = "reader"
@@ -32,9 +38,7 @@ object AppRoutes {
     const val SEARCH = "search"
     const val TOOLBOX = "toolbox"
     const val SETTINGS = "settings"
-    const val GENERIC_VIEWER = "generic_viewer/{uri}/{fileName}"
-
-    fun genericViewer(uri: String, fileName: String) = "generic_viewer/$uri/$fileName"
+    const val GENERIC_VIEWER = "generic_viewer"
 }
 
 @Composable
@@ -73,9 +77,8 @@ fun PdfReaderApp() {
                             annotatorVm.openDocument(context, uri)
                             navController.navigate(AppRoutes.READER)
                         } else {
-                            val encodedUri = uri.toString().replace("/", "%2F")
-                            val encodedName = item.name.replace("/", "%2F").replace("?", "%3F").replace("#", "%23")
-                            navController.navigate(AppRoutes.genericViewer(encodedUri, encodedName))
+                            PendingGenericFile.item = item
+                            navController.navigate(AppRoutes.GENERIC_VIEWER)
                         }
                     }
                 }
@@ -96,30 +99,17 @@ fun PdfReaderApp() {
             )
         }
 
-        composable(
-            route = AppRoutes.GENERIC_VIEWER,
-            arguments = listOf(
-                androidx.navigation.navArgument("uri") { type = androidx.navigation.NavType.StringType },
-                androidx.navigation.navArgument("fileName") { type = androidx.navigation.NavType.StringType }
-            )
-        ) { backStackEntry ->
-            val uriStr = backStackEntry.arguments?.getString("uri") ?: return@composable
-            val fileName = backStackEntry.arguments?.getString("fileName") ?: "document"
-            val uri = try {
-                android.net.Uri.parse(java.net.URLDecoder.decode(uriStr, "UTF-8"))
-            } catch (e: Exception) {
-                android.net.Uri.parse(uriStr)
+        composable(AppRoutes.GENERIC_VIEWER) {
+            val item = PendingGenericFile.item
+            if (item != null && item.uri != null) {
+                GenericFileViewerScreen(
+                    uri = item.uri,
+                    fileName = item.name,
+                    onBack = { navController.popBackStack() }
+                )
+            } else {
+                navController.popBackStack()
             }
-            val decodedName = try {
-                java.net.URLDecoder.decode(fileName, "UTF-8")
-            } catch (e: Exception) {
-                fileName
-            }
-            GenericFileViewerScreen(
-                uri = uri,
-                fileName = decodedName,
-                onBack = { navController.popBackStack() }
-            )
         }
 
         composable(AppRoutes.THUMBNAILS) {
