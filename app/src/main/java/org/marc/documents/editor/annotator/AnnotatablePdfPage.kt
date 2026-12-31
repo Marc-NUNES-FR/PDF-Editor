@@ -7,14 +7,28 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CopyAll
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.RotateRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -31,10 +46,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +71,10 @@ fun AnnotatablePdfPage(
     onTextRequest: (Offset) -> Unit,
     onTextSelected: (String?) -> Unit = {},
     onTextMoved: (String, Offset) -> Unit = { _, _ -> },
+    onEditText: (String) -> Unit = {},
+    onDuplicateText: (String) -> Unit = {},
+    onRotateText: (String) -> Unit = {},
+    onDeleteText: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -167,9 +188,15 @@ fun AnnotatablePdfPage(
                     else androidx.compose.ui.text.font.FontStyle.Normal,
                     modifier = Modifier
                         .offset { intOffset(textAnn.position.x, textAnn.position.y) }
+                        .graphicsLayer { rotationZ = textAnn.rotationDegrees }
                         .then(
                             if (isSelected) Modifier
                                 .background(Color(0x220030AC))
+                                .border(
+                                    width = 1.dp,
+                                    color = Color(0xFF2563EB),
+                                    shape = RoundedCornerShape(2.dp)
+                                )
                                 .pointerInput(textAnn.id) {
                                     var startPos = textAnn.position
                                     var totalDrag = Offset.Zero
@@ -189,6 +216,33 @@ fun AnnotatablePdfPage(
                             else Modifier.clickable { onTextSelected(textAnn.id) }
                         )
                 )
+
+                // Barre d'outils flottante au-dessus du texte sélectionné
+                if (isSelected) {
+                    Row(
+                        modifier = Modifier
+                            .offset {
+                                intOffset(
+                                    textAnn.position.x,
+                                    (textAnn.position.y - 48.dp.toPx()).coerceAtLeast(0f)
+                                )
+                            }
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                            .border(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        FloatingToolButton(Icons.Outlined.Edit, "Modifier") { onEditText(textAnn.id) }
+                        FloatingToolButton(Icons.Outlined.CopyAll, "Dupliquer") { onDuplicateText(textAnn.id) }
+                        FloatingToolButton(Icons.Outlined.RotateRight, "Pivoter") { onRotateText(textAnn.id) }
+                        FloatingToolButton(Icons.Outlined.DeleteOutline, "Supprimer") { onDeleteText(textAnn.id) }
+                    }
+                }
             }
 
             // Calque de dessin par-dessus la page
@@ -276,3 +330,19 @@ fun AnnotatablePdfPage(
 
 private fun intOffset(x: Float, y: Float): androidx.compose.ui.unit.IntOffset =
     androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt())
+
+@Composable
+private fun FloatingToolButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    onClick: () -> Unit
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(32.dp)) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            modifier = Modifier.size(18.dp),
+            tint = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}

@@ -92,7 +92,8 @@ data class TextAnnotation(
     val textSizeSp: Float = 16f,
     val fontFamily: String = "Default",
     val bold: Boolean = false,
-    val italic: Boolean = false
+    val italic: Boolean = false,
+    val rotationDegrees: Float = 0f
 )
 
 data class PageAnnotations(
@@ -281,6 +282,36 @@ class AnnotatorViewModel : ViewModel() {
                         put(tabId, tabMap)
                     }
             )
+        }
+    }
+
+    /** Duplique l'annotation texte avec un léger décalage. */
+    fun duplicateTextAnnotation(tabId: String, pageIndex: Int, id: String) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            val original = pageAnns.texts.firstOrNull { it.id == id } ?: return@update state
+            val copy = original.copy(
+                id = UUID.randomUUID().toString(),
+                position = original.position + Offset(24f, 24f)
+            )
+            val newPageAnns = pageAnns.copy(texts = pageAnns.texts + copy)
+            state.copy(
+                selectedTextAnnotationId = copy.id,
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    /** Fait tourner l'annotation texte de 90°. */
+    fun rotateTextAnnotation(tabId: String, pageIndex: Int, id: String) {
+        updateTextAnnotation(tabId, pageIndex, id) { ann ->
+            ann.copy(rotationDegrees = (ann.rotationDegrees + 90f) % 360f)
         }
     }
 

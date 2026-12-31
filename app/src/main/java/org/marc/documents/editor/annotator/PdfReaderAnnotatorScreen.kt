@@ -246,6 +246,19 @@ fun PdfReaderAnnotatorRoute(
                                 id = id
                             ) { it.copy(position = newPos) }
                         },
+                        onEditText = { id ->
+                            // Le dialogue de style s'ouvre automatiquement à la sélection
+                            viewModel.selectTextAnnotation(activeTab.id, activeTab.currentPage, id)
+                        },
+                        onDuplicateText = { id ->
+                            viewModel.duplicateTextAnnotation(activeTab.id, activeTab.currentPage, id)
+                        },
+                        onRotateText = { id ->
+                            viewModel.rotateTextAnnotation(activeTab.id, activeTab.currentPage, id)
+                        },
+                        onDeleteText = { id ->
+                            viewModel.deleteTextAnnotation(activeTab.id, activeTab.currentPage, id)
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 } ?: Text("${activeTab.displayName} — Page ${activeTab.currentPage + 1} / ${activeTab.pageCount}")
