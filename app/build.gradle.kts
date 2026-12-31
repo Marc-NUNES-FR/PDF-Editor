@@ -16,21 +16,21 @@ android {
     }
 
     // Signature release depuis les variables d'environnement (secrets GitHub)
-    val keystorePath = System.getenv("KEYSTORE_PATH")
-    val keystorePassword = System.getenv("KEYSTORE_PASSWORD")
-    val keyAlias = System.getenv("KEY_ALIAS")
-    val keyPassword = System.getenv("KEY_PASSWORD")
+    val envKeystorePath = System.getenv("KEYSTORE_PATH")
+    val envKeystorePassword = System.getenv("KEYSTORE_PASSWORD")
+    val envKeyAlias = System.getenv("KEY_ALIAS")
+    val envKeyPassword = System.getenv("KEY_PASSWORD")
 
-    val hasSigningConfig = !keystorePath.isNullOrBlank() && !keystorePassword.isNullOrBlank() &&
-            !keyAlias.isNullOrBlank() && !keyPassword.isNullOrBlank()
+    val hasSigningConfig = !envKeystorePath.isNullOrBlank() && !envKeystorePassword.isNullOrBlank() &&
+            !envKeyAlias.isNullOrBlank() && !envKeyPassword.isNullOrBlank()
 
     if (hasSigningConfig) {
         signingConfigs {
             create("release") {
-                storeFile = file(keystorePath)
-                storePassword = keystorePassword
-                keyAlias = keyAlias
-                keyPassword = keyPassword
+                storeFile = file(envKeystorePath)
+                storePassword = envKeystorePassword
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPassword
             }
         }
     }
