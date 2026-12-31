@@ -86,5 +86,8 @@ dependencies {
     // DataStore : persistance de la liste des documents ouverts
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     
+    // Coil : chargement d'images (pour l'affichage des images importées)
+    implementation("io.coil-kt:coil-compose:2.6.0")
+    
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

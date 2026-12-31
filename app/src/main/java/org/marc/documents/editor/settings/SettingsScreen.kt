@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -202,6 +203,9 @@ fun SettingsScreen(
                         }
                     }
                 }
+                item {
+                    VersionFooter()
+                }
             }
         }
     }
@@ -340,6 +344,32 @@ private fun SettingsActionRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+@Composable
+private fun VersionFooter() {
+    val context = LocalContext.current
+    val versionInfo = remember {
+        try {
+            val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            "Version ${pkgInfo.versionName} (${pkgInfo.versionCode})"
+        } catch (e: Exception) {
+            "Version inconnue"
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        HorizontalDivider(modifier = Modifier.padding(bottom = 16.dp))
+        Text(
+            text = versionInfo,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
