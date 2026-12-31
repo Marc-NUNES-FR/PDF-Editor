@@ -47,6 +47,7 @@ fun PdfReaderAnnotatorRoute(
     var showModeMenu by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
     var noteDialogPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var showToolControls by remember { mutableStateOf(false) }
 
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -113,14 +114,16 @@ fun PdfReaderAnnotatorRoute(
                     onTabClosed = viewModel::closeTab,
                     onAddTabClick = { openPdfLauncher.launch(arrayOf("application/pdf")) }
                 )
-                // Barre d'outils d'annotation
+                // Barre d'outils d'annotation (compacte)
                 if (state.mode == ReaderMode.ANNOTATE || state.mode == ReaderMode.DRAW) {
                     AnnotationToolbar(
                         tools = state.activeToolsFor(state.mode),
                         selectedTool = state.selectedTool,
                         toolStyle = state.toolStyle,
                         backgroundMode = state.backgroundMode,
+                        showControls = showToolControls,
                         onToolSelected = viewModel::selectTool,
+                        onToggleControls = { showToolControls = !showToolControls },
                         onColorSelected = { viewModel.updateStyle(color = it) },
                         onStrokeWidthChanged = { viewModel.updateStyle(strokeWidthDp = it) },
                         onBackgroundModeChanged = viewModel::setBackgroundMode,
@@ -435,7 +438,9 @@ fun AnnotationToolbar(
     selectedTool: AnnotationTool,
     toolStyle: ToolStyle,
     backgroundMode: PageBackgroundMode,
+    showControls: Boolean,
     onToolSelected: (AnnotationTool) -> Unit,
+    onToggleControls: () -> Unit,
     onColorSelected: (Color) -> Unit,
     onStrokeWidthChanged: (Float) -> Unit,
     onBackgroundModeChanged: (PageBackgroundMode) -> Unit,
@@ -500,6 +505,14 @@ fun AnnotationToolbar(
                 )
             }
             item {
+                IconButton(onClick = onToggleControls) {
+                    Icon(
+                        imageVector = if (showControls) Icons.Outlined.ExpandLess else Icons.Outlined.Tune,
+                        contentDescription = if (showControls) "Masquer les options" else "Options de l'outil"
+                    )
+                }
+            }
+            item {
                 IconButton(onClick = onCustomize) {
                     Icon(Icons.Outlined.Tune, contentDescription = "Modifier la barre d'outils")
                 }
@@ -516,8 +529,8 @@ fun AnnotationToolbar(
             }
         }
 
-        // Contrôles contextuels selon l'outil
-        if (showColor || showStrokeWidth || showEraserType) {
+        // Contrôles contextuels selon l'outil (visibles seulement si showControls)
+        if (showControls && (showColor || showStrokeWidth || showEraserType)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -578,8 +591,8 @@ fun AnnotationToolbar(
             }
         }
 
-        // Slider épaisseur (caché pour texte/note)
-        if (showStrokeWidth) {
+        // Slider épaisseur (caché pour texte/note, visible seulement si showControls)
+        if (showControls && showStrokeWidth) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
