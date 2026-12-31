@@ -9,8 +9,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,7 +59,8 @@ fun AnnotatablePdfPage(
 
     var currentPath by remember { mutableStateOf<Path?>(null) }
 
-    val backgroundColor = when (backgroundMode) {
+    // Fond de la PAGE uniquement (pas de tout l'écran)
+    val pageBackgroundColor = when (backgroundMode) {
         PageBackgroundMode.WHITE -> Color.White
         PageBackgroundMode.SEPIA -> Color(0xFFF5F0E1)
     }
@@ -102,113 +106,134 @@ fun AnnotatablePdfPage(
     val isDrawingTool = currentTool != AnnotationTool.TEXT && currentTool != AnnotationTool.LASSO
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(backgroundColor)
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val constraintWidth = maxWidth
+        val constraintHeight = maxHeight
+
         when {
-            bitmap != null ->
-                Image(
-                    bitmap = bitmap!!.asImageBitmap(),
-                    contentDescription = "Page PDF",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit
-                )
-            error != null ->
-                Text("Erreur : $error", modifier = Modifier.align(Alignment.Center))
-            else ->
-                Text("Chargement...", modifier = Modifier.align(Alignment.Center))
+            bitmap == null -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(if (error != null) "Erreur : $error" else "Chargement...")
+                }
+                return@BoxWithConstraints
+            }
         }
 
-        // Annotations texte existantes : overlay de Text composables
-        annotations.texts.forEach { textAnn ->
-            Text(
-                text = textAnn.text,
-                color = textAnn.color,
-                fontSize = textAnn.textSizeSp.sp,
-                modifier = Modifier.offset { intOffset(textAnn.position.x, textAnn.position.y) }
-            )
-        }
+        // Calculer la taille de la page en respectant le ratio du PDF,
+        // en l'ajustant dans les contraintes disponibles.
+        val pdfWidth = bitmap!!.width.toFloat()
+        val pdfHeight = bitmap!!.height.toFloat()
+        val scale = minOf(
+            constraintWidth.value / pdfWidth,
+            constraintHeight.value / pdfHeight
+        )
+        val pageWidthDp = (pdfWidth * scale).dp
+        val pageHeightDp = (pdfHeight * scale).dp
 
-        // Calque de dessin
-        Canvas(
+        // La page elle-même : fond blanc ou sépia, ratio exact du PDF.
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(currentTool, isDrawingTool) {
-                    if (!isDrawingTool) return@pointerInput
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            currentPath = Path().apply { moveTo(offset.x, offset.y) }
-                        },
-                        onDrag = { change, _ ->
-                            currentPath?.lineTo(change.position.x, change.position.y)
-                        },
-                        onDragEnd = {
-                            currentPath?.let { onStrokeComplete(it) }
-                            currentPath = null
-                        },
-                        onDragCancel = {
-                            currentPath = null
-                        }
-                    )
-                }
+                .align(Alignment.Center)
+                .width(pageWidthDp)
+                .height(pageHeightDp)
+                .background(pageBackgroundColor)
         ) {
-            // Annotations de traits existantes
-            annotations.strokes.forEach { stroke ->
-                val color = if (stroke.isEraser) backgroundColor
-                else if (stroke.isHighlighter) stroke.color.copy(alpha = 0.4f)
-                else stroke.color
-                drawPath(
-                    path = stroke.path,
-                    color = color,
-                    style = Stroke(
-                        width = stroke.strokeWidth,
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
-                    )
+            Image(
+                bitmap = bitmap!!.asImageBitmap(),
+                contentDescription = "Page PDF",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.FillBounds
+            )
+
+            // Annotations texte existantes
+            annotations.texts.forEach { textAnn ->
+                Text(
+                    text = textAnn.text,
+                    color = textAnn.color,
+                    fontSize = textAnn.textSizeSp.sp,
+                    modifier = Modifier.offset { intOffset(textAnn.position.x, textAnn.position.y) }
                 )
             }
 
-            // Chemin en cours de dessin
-            currentPath?.let { path ->
-                val tool = currentTool
-                val color = when (tool) {
-                    AnnotationTool.ERASER -> backgroundColor
-                    AnnotationTool.HIGHLIGHTER -> toolStyle.color.copy(alpha = 0.4f)
-                    else -> toolStyle.color
-                }
-                val width = when (tool) {
-                    AnnotationTool.ERASER -> strokeWidthPx * 4
-                    AnnotationTool.HIGHLIGHTER -> strokeWidthPx * 3
-                    else -> strokeWidthPx
-                }
-                drawPath(
-                    path = path,
-                    color = color,
-                    style = Stroke(
-                        width = width,
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
-                    )
-                )
-            }
-        }
-
-        // Zone de clic pour l'outil texte
-        if (currentTool == AnnotationTool.TEXT) {
-            Box(
+            // Calque de dessin par-dessus la page
+            Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
+                    .pointerInput(currentTool, isDrawingTool) {
+                        if (!isDrawingTool) return@pointerInput
                         detectDragGestures(
-                            onDragStart = { offset -> onTextRequest(offset) },
-                            onDrag = { _, _ -> },
-                            onDragEnd = {},
-                            onDragCancel = {}
+                            onDragStart = { offset ->
+                                currentPath = Path().apply { moveTo(offset.x, offset.y) }
+                            },
+                            onDrag = { change, _ ->
+                                currentPath?.lineTo(change.position.x, change.position.y)
+                            },
+                            onDragEnd = {
+                                currentPath?.let { onStrokeComplete(it) }
+                                currentPath = null
+                            },
+                            onDragCancel = {
+                                currentPath = null
+                            }
                         )
                     }
-            )
+            ) {
+                // Annotations de traits existantes
+                annotations.strokes.forEach { stroke ->
+                    val color = if (stroke.isEraser) pageBackgroundColor
+                    else if (stroke.isHighlighter) stroke.color.copy(alpha = 0.4f)
+                    else stroke.color
+                    drawPath(
+                        path = stroke.path,
+                        color = color,
+                        style = Stroke(
+                            width = stroke.strokeWidth,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+
+                // Chemin en cours de dessin
+                currentPath?.let { path ->
+                    val tool = currentTool
+                    val color = when (tool) {
+                        AnnotationTool.ERASER -> pageBackgroundColor
+                        AnnotationTool.HIGHLIGHTER -> toolStyle.color.copy(alpha = 0.4f)
+                        else -> toolStyle.color
+                    }
+                    val width = when (tool) {
+                        AnnotationTool.ERASER -> strokeWidthPx * 4
+                        AnnotationTool.HIGHLIGHTER -> strokeWidthPx * 3
+                        else -> strokeWidthPx
+                    }
+                    drawPath(
+                        path = path,
+                        color = color,
+                        style = Stroke(
+                            width = width,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+            }
+
+            // Zone de clic pour l'outil texte
+            if (currentTool == AnnotationTool.TEXT) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { offset -> onTextRequest(offset) },
+                                onDrag = { _, _ -> },
+                                onDragEnd = {},
+                                onDragCancel = {}
+                            )
+                        }
+                )
+            }
         }
     }
 }

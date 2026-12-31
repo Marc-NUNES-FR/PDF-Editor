@@ -113,6 +113,7 @@ fun PdfReaderAnnotatorRoute(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .background(MaterialTheme.colorScheme.surfaceDim)
         ) {
             val activeTab = state.activeTab
             if (activeTab == null) {
