@@ -115,6 +115,8 @@ fun AnnotatablePdfPage(
     onTextSelected: (String?) -> Unit = {},
     onTextMoved: (String, Offset) -> Unit = { _, _ -> },
     onEditText: (String) -> Unit = {},
+    onEditContent: (String) -> Unit = {},
+    onOpenStylePanel: (String) -> Unit = {},
     onDuplicateText: (String) -> Unit = {},
     onRotateText: (String) -> Unit = {},
     onDeleteText: (String) -> Unit = {},
@@ -306,7 +308,7 @@ fun AnnotatablePdfPage(
                 val isSelected = textAnn.id == selectedTextId
                 Text(
                     text = textAnn.text,
-                    color = textAnn.color,
+                    color = textAnn.color.copy(alpha = textAnn.opacity),
                     fontSize = textAnn.textSizeSp.sp,
                     fontFamily = when (textAnn.fontFamily) {
                         "Serif" -> androidx.compose.ui.text.font.FontFamily.Serif
@@ -317,14 +319,38 @@ fun AnnotatablePdfPage(
                     else androidx.compose.ui.text.font.FontWeight.Normal,
                     fontStyle = if (textAnn.italic) androidx.compose.ui.text.font.FontStyle.Italic
                     else androidx.compose.ui.text.font.FontStyle.Normal,
+                    textAlign = when (textAnn.horizontalAlign) {
+                        1 -> androidx.compose.ui.text.style.TextAlign.Center
+                        2 -> androidx.compose.ui.text.style.TextAlign.Right
+                        else -> androidx.compose.ui.text.style.TextAlign.Left
+                    },
                     modifier = Modifier
                         .offset { intOffset(textAnn.position.x, textAnn.position.y) }
-                        .graphicsLayer { rotationZ = textAnn.rotationDegrees }
+                        .graphicsLayer {
+                            rotationZ = textAnn.rotationDegrees
+                            alpha = textAnn.opacity
+                        }
+                        .then(
+                            Modifier
+                                .then(
+                                    if (textAnn.fillColor != null) Modifier.background(textAnn.fillColor)
+                                    else Modifier
+                                )
+                                .then(
+                                    if (textAnn.borderColor != null) Modifier.border(
+                                        width = textAnn.borderWidthDp.dp,
+                                        color = textAnn.borderColor
+                                    )
+                                    else Modifier
+                                )
+                        )
                         .then(
                             if (!interactionsEnabled) Modifier
                             else if (isSelected) Modifier
-                                .background(Color(0x220030AC))
-                                .border(1.dp, Color(0xFF2563EB), RoundedCornerShape(2.dp))
+                                .then(
+                                    if (textAnn.borderColor == null) Modifier.border(1.dp, Color(0xFF2563EB), RoundedCornerShape(2.dp))
+                                    else Modifier
+                                )
                                 // Consomme le tap (ne fait rien) pour ne pas descendre
                                 // à la zone de création de texte en dessous.
                                 .clickable { }
@@ -384,8 +410,8 @@ fun AnnotatablePdfPage(
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        FloatingToolButton(Icons.Outlined.Palette, "Couleur") { onEditText(textAnn.id) }
-                        FloatingToolButton(Icons.Outlined.Edit, "Modifier") { onEditText(textAnn.id) }
+                        FloatingToolButton(Icons.Outlined.Palette, "Style") { onOpenStylePanel(textAnn.id) }
+                        FloatingToolButton(Icons.Outlined.Edit, "Modifier le texte") { onEditContent(textAnn.id) }
                         FloatingToolButton(Icons.Outlined.CopyAll, "Dupliquer") { onDuplicateText(textAnn.id) }
                         FloatingToolButton(Icons.Outlined.DeleteOutline, "Supprimer") { onDeleteText(textAnn.id) }
                         Box {

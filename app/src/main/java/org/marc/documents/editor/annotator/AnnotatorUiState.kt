@@ -102,7 +102,13 @@ data class TextAnnotation(
     val fontFamily: String = "Default",
     val bold: Boolean = false,
     val italic: Boolean = false,
-    val rotationDegrees: Float = 0f
+    val rotationDegrees: Float = 0f,
+    val borderColor: Color? = null,
+    val fillColor: Color? = null,
+    val borderWidthDp: Float = 1f,
+    val opacity: Float = 1f,
+    val horizontalAlign: Int = 0, // 0=gauche, 1=centre, 2=droite
+    val verticalAlign: Int = 0 // 0=haut, 1=centre, 2=bas
 )
 
 /** Une note (icône + texte court) placée sur une page. */

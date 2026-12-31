@@ -73,6 +73,10 @@ fun PdfReaderAnnotatorRoute(
     // Édition de texte inline (pas de popup) : position + contenu en cours
     var inlineTextPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var inlineTextContent by remember { mutableStateOf("") }
+    // Dialogue d'édition du contenu texte (icône ✏️)
+    var editingContentTextId by remember { mutableStateOf<String?>(null) }
+    // Panneau de style complet (icône 🎨)
+    var showStylePanel by remember { mutableStateOf(false) }
     var showModeMenu by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
     var noteDialogPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
@@ -285,8 +289,14 @@ fun PdfReaderAnnotatorRoute(
                             ) { it.copy(position = newPos) }
                         },
                         onEditText = { id ->
-                            // Le dialogue de style s'ouvre automatiquement à la sélection
                             viewModel.selectTextAnnotation(activeTab.id, activeTab.currentPage, id)
+                        },
+                        onEditContent = { id ->
+                            editingContentTextId = id
+                        },
+                        onOpenStylePanel = { id ->
+                            viewModel.selectTextAnnotation(activeTab.id, activeTab.currentPage, id)
+                            showStylePanel = true
                         },
                         onDuplicateText = { id ->
                             viewModel.duplicateTextAnnotation(activeTab.id, activeTab.currentPage, id)
@@ -424,28 +434,57 @@ fun PdfReaderAnnotatorRoute(
             state.textAnnotationById(tab.id, tab.currentPage, id)
         }
     }
-    if (selectedTextAnn != null && activeTabForText != null) {
-        TextStyleEditDialog(
-            annotation = selectedTextAnn,
-            onSave = { updated ->
-                viewModel.updateTextAnnotation(
-                    tabId = activeTabForText.id,
-                    pageIndex = activeTabForText.currentPage,
-                    id = updated.id
-                ) { updated }
-                viewModel.selectTextAnnotation(activeTabForText.id, activeTabForText.currentPage, null)
-            },
-            onDelete = {
-                viewModel.deleteTextAnnotation(
-                    tabId = activeTabForText.id,
-                    pageIndex = activeTabForText.currentPage,
-                    id = selectedTextAnn.id
+
+    // Dialogue d'édition du CONTENU texte (icône ✏️) — juste le texte
+    val editingContentAnn = activeTabForText?.let { tab ->
+        editingContentTextId?.let { id -> state.textAnnotationById(tab.id, tab.currentPage, id) }
+    }
+    if (editingContentAnn != null && activeTabForText != null) {
+        var content by remember { mutableStateOf(editingContentAnn.text) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editingContentTextId = null },
+            title = { Text("Modifier le texte") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
                 )
             },
-            onDismiss = {
-                viewModel.selectTextAnnotation(activeTabForText.id, activeTabForText.currentPage, null)
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.updateTextAnnotation(
+                        tabId = activeTabForText.id,
+                        pageIndex = activeTabForText.currentPage,
+                        id = editingContentAnn.id
+                    ) { it.copy(text = content) }
+                    editingContentTextId = null
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingContentTextId = null }) { Text("Annuler") }
             }
         )
+    }
+
+    // Panneau de style complet (icône 🎨)
+    if (showStylePanel && selectedTextAnn != null && activeTabForText != null) {
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { showStylePanel = false }
+        ) {
+            TextStylePanel(
+                annotation = selectedTextAnn,
+                onDismiss = { showStylePanel = false },
+                onUpdate = { updated ->
+                    viewModel.updateTextAnnotation(
+                        tabId = activeTabForText.id,
+                        pageIndex = activeTabForText.currentPage,
+                        id = updated.id
+                    ) { updated }
+                }
+            )
+        }
     }
 }
 
