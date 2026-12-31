@@ -180,17 +180,22 @@ class AnnotatorViewModel : ViewModel() {
                     activeTabId = newTab.id
                 )
             }
-            extractPdfText(context, newTab.id, uri)
+            // Extraction texte PDF désactivée automatiquement pour éviter les crashes
+            // sur gros fichiers. Elle sera appelée à la demande.
         }
     }
 
-    /** Extrait le texte du PDF en arrière-plan pour les marquages de texte. */
-    fun extractPdfText(context: Context, tabId: String, uri: Uri) {
+    /** Extrait le texte du PDF à la demande (quand un outil de marquage est activé). */
+    fun extractPdfTextIfNeeded(context: Context, tabId: String, uri: Uri) {
+        if (_uiState.value.pdfPagesText.containsKey(tabId)) return
         viewModelScope.launch(Dispatchers.IO) {
             val pages = try {
                 PdfTextExtractor.extract(context, uri)
+            } catch (e: OutOfMemoryError) {
+                android.util.Log.e("AnnotatorVM", "OOM during PDF text extraction", e)
+                emptyList()
             } catch (e: Exception) {
-                e.printStackTrace()
+                android.util.Log.e("AnnotatorVM", "PDF text extraction failed", e)
                 emptyList()
             }
             _uiState.update { state ->

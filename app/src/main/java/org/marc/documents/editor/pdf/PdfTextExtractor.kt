@@ -29,9 +29,22 @@ data class PdfPageText(
 object PdfTextExtractor {
 
     fun extract(context: Context, uri: Uri): List<PdfPageText> {
+        // Limiter la taille pour éviter OutOfMemoryError sur gros PDFs
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: return emptyList()
-        val document = PDDocument.load(bytes)
+        if (bytes.size > 20 * 1024 * 1024) { // 20 MB max
+            android.util.Log.w("PdfTextExtractor", "PDF too large for text extraction: ${bytes.size} bytes")
+            return emptyList()
+        }
+        val document = try {
+            PDDocument.load(bytes)
+        } catch (e: OutOfMemoryError) {
+            android.util.Log.e("PdfTextExtractor", "OOM loading PDF", e)
+            return emptyList()
+        } catch (e: Exception) {
+            android.util.Log.e("PdfTextExtractor", "Failed to load PDF", e)
+            return emptyList()
+        }
         try {
             val result = mutableListOf<PdfPageText>()
             for (pageIndex in 0 until document.numberOfPages) {

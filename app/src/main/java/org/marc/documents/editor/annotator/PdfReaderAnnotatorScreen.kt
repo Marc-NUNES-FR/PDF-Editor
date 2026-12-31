@@ -46,6 +46,21 @@ fun PdfReaderAnnotatorRoute(
     var textDialogPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var showModeMenu by remember { mutableStateOf(false) }
 
+    // Extraire le texte PDF à la demande quand un outil de marquage est activé
+    val markTools = setOf(
+        AnnotationTool.HIGHLIGHTER,
+        AnnotationTool.STRIKE,
+        AnnotationTool.SQUIGGLY
+    )
+    androidx.compose.runtime.LaunchedEffect(state.selectedTool, state.activeTabId) {
+        val tab = state.activeTab
+        if (tab != null && state.selectedTool in markTools && tab.uri != null) {
+            if (!state.pdfPagesText.containsKey(tab.id)) {
+                viewModel.extractPdfTextIfNeeded(context, tab.id, tab.uri)
+            }
+        }
+    }
+
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
