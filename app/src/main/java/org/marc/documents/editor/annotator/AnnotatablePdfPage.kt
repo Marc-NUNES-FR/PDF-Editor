@@ -182,6 +182,18 @@ fun AnnotatablePdfPage(
                 contentScale = ContentScale.FillBounds
             )
 
+            // Zone de clic pour l'outil texte (en dessous des textes existants
+            // pour que ceux-ci puissent être cliqués en priorité)
+            if (currentTool == AnnotationTool.TEXT) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures { offset -> onTextRequest(offset) }
+                        }
+                )
+            }
+
             // Annotations texte existantes : sélectionnables et déplaçables
             annotations.texts.forEach { textAnn ->
                 val isSelected = textAnn.id == selectedTextId
@@ -318,22 +330,6 @@ fun AnnotatablePdfPage(
                         )
                     )
                 }
-            }
-
-            // Zone de clic pour l'outil texte
-            if (currentTool == AnnotationTool.TEXT) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { offset -> onTextRequest(offset) },
-                                onDrag = { _, _ -> },
-                                onDragEnd = {},
-                                onDragCancel = {}
-                            )
-                        }
-                )
             }
         }
     }
