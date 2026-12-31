@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -29,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -50,9 +54,7 @@ fun AnnotatablePdfPage(
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    // Chemin en cours de dessin
     var currentPath by remember { mutableStateOf<Path?>(null) }
-    var currentPoints by remember { mutableStateOf(listOf<Offset>()) }
 
     val backgroundColor = when (backgroundMode) {
         PageBackgroundMode.WHITE -> Color.White
@@ -98,6 +100,7 @@ fun AnnotatablePdfPage(
     }
 
     val isDrawingTool = currentTool != AnnotationTool.TEXT && currentTool != AnnotationTool.LASSO
+    val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.toPx() }
 
     Box(
         modifier = modifier
@@ -118,7 +121,17 @@ fun AnnotatablePdfPage(
                 Text("Chargement...", modifier = Modifier.align(Alignment.Center))
         }
 
-        // Calque d'annotation par-dessus le PDF
+        // Annotations texte existantes : overlay de Text composables
+        annotations.texts.forEach { textAnn ->
+            Text(
+                text = textAnn.text,
+                color = textAnn.color,
+                fontSize = textAnn.textSizeSp.sp,
+                modifier = Modifier.offset { intOffset(textAnn.position.x, textAnn.position.y) }
+            )
+        }
+
+        // Calque de dessin
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -126,68 +139,43 @@ fun AnnotatablePdfPage(
                     if (!isDrawingTool) return@pointerInput
                     detectDragGestures(
                         onDragStart = { offset ->
-                            val path = Path().apply { moveTo(offset.x, offset.y) }
-                            currentPath = path
-                            currentPoints = listOf(offset)
+                            currentPath = Path().apply { moveTo(offset.x, offset.y) }
                         },
                         onDrag = { change, _ ->
-                            val path = currentPath ?: return@detectDragGestures
-                            path.lineTo(change.position.x, change.position.y)
-                            currentPoints = currentPoints + change.position
-                            currentPath = path
+                            currentPath?.lineTo(change.position.x, change.position.y)
                         },
                         onDragEnd = {
                             currentPath?.let { onStrokeComplete(it) }
                             currentPath = null
-                            currentPoints = emptyList()
                         },
                         onDragCancel = {
                             currentPath = null
-                            currentPoints = emptyList()
                         }
                     )
                 }
         ) {
-            val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.toPx() }
-
-            // Annotations existantes
+            // Annotations de traits existantes
             annotations.strokes.forEach { stroke ->
+                val color = if (stroke.isEraser) backgroundColor
+                else if (stroke.isHighlighter) stroke.color.copy(alpha = 0.4f)
+                else stroke.color
                 drawPath(
                     path = stroke.path,
-                    color = if (stroke.isEraser) backgroundColor else stroke.color.copy(alpha = if (stroke.isHighlighter) 0.4f else 1f),
-                    style = Stroke(width = stroke.strokeWidth, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
-                )
-            }
-
-            // Annotations texte
-            annotations.texts.forEach { textAnn ->
-                val paint = android.graphics.Paint().apply {
-                    color = androidx.core.graphics.ColorUtils.setAlphaComponent(
-                        android.graphics.Color.argb(
-                            (textAnn.color.alpha * 255).toInt(),
-                            (textAnn.color.red * 255).toInt(),
-                            (textAnn.color.green * 255).toInt(),
-                            (textAnn.color.blue * 255).toInt()
-                        ),
-                        255
+                    color = color,
+                    style = Stroke(
+                        width = stroke.strokeWidth,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
                     )
-                    textSize = with(density) { textAnn.textSizeSp.toPx() }
-                    isAntiAlias = true
-                }
-                drawContext.canvas.nativeCanvas.drawText(
-                    textAnn.text,
-                    textAnn.position.x,
-                    textAnn.position.y,
-                    paint
                 )
             }
 
-            // Chemin en cours
+            // Chemin en cours de dessin
             currentPath?.let { path ->
                 val tool = currentTool
-                val color = when {
-                    tool == AnnotationTool.ERASER -> backgroundColor
-                    tool == AnnotationTool.HIGHLIGHTER -> toolStyle.color.copy(alpha = 0.4f)
+                val color = when (tool) {
+                    AnnotationTool.ERASER -> backgroundColor
+                    AnnotationTool.HIGHLIGHTER -> toolStyle.color.copy(alpha = 0.4f)
                     else -> toolStyle.color
                 }
                 val width = when (tool) {
@@ -198,9 +186,32 @@ fun AnnotatablePdfPage(
                 drawPath(
                     path = path,
                     color = color,
-                    style = Stroke(width = width, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+                    style = Stroke(
+                        width = width,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
                 )
             }
         }
+
+        // Zone de clic pour l'outil texte
+        if (currentTool == AnnotationTool.TEXT) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = { offset -> onTextRequest(offset) },
+                            onDrag = { _, _ -> },
+                            onDragEnd = {},
+                            onDragCancel = {}
+                        )
+                    }
+            )
+        }
     }
 }
+
+private fun intOffset(x: Float, y: Float): androidx.compose.ui.unit.IntOffset =
+    androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt())
