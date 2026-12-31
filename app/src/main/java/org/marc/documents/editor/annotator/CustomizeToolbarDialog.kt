@@ -19,13 +19,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * Popup "Modifier [mode]" : grille des outils du mode aveccase à cocher
- * pour activer/désactiver leur présence dans la barre d'outils.
+ * Popup "Modifier [mode]" : grille de tous les outils avec case à cocher
+ * pour activer/désactiver leur présence dans la barre d'outils du mode.
  */
 @Composable
 fun CustomizeToolbarDialog(
     mode: ReaderMode,
-    hiddenTools: Set<AnnotationTool>,
+    visibleTools: Set<AnnotationTool>,
     onToggleTool: (AnnotationTool) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -62,7 +62,7 @@ fun CustomizeToolbarDialog(
                         modifier = Modifier.heightIn(max = 320.dp)
                     ) {
                         items(AnnotationTool.entries) { tool ->
-                            val isHidden = tool in hiddenTools
+                            val isVisible = tool in visibleTools
                             Column(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
@@ -77,7 +77,7 @@ fun CustomizeToolbarDialog(
                                         .clip(RoundedCornerShape(8.dp))
                                         .border(
                                             width = 1.dp,
-                                            color = if (isHidden)
+                                            color = if (!isVisible)
                                                 MaterialTheme.colorScheme.outlineVariant
                                             else MaterialTheme.colorScheme.primary,
                                             shape = RoundedCornerShape(8.dp)
@@ -88,11 +88,11 @@ fun CustomizeToolbarDialog(
                                         imageVector = tool.icon,
                                         contentDescription = tool.label,
                                         modifier = Modifier.size(22.dp),
-                                        tint = if (isHidden)
+                                        tint = if (!isVisible)
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         else MaterialTheme.colorScheme.primary
                                     )
-                                    if (!isHidden) {
+                                    if (isVisible) {
                                         Icon(
                                             imageVector = Icons.Outlined.Check,
                                             contentDescription = null,
@@ -108,7 +108,7 @@ fun CustomizeToolbarDialog(
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    color = if (isHidden)
+                                    color = if (!isVisible)
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     else MaterialTheme.colorScheme.onSurface
                                 )

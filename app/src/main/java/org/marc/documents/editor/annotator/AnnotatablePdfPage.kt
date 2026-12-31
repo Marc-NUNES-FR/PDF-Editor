@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -52,12 +53,33 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+
+/** Style de dessin pour chaque outil. */
+enum class StrokeStyle {
+    SOLID,      // Stylo : trait opaque uniforme
+    HIGHLIGHT,  // Surligneur : trait épais semi-transparent
+    ERASER,     // Gomme : efface (couleur de fond)
+    UNDERLINE,  // Soulignement : ligne fine en bas
+    STRIKE,     // Barré : ligne au milieu
+    NOTE,       // Note : petite icône à l'endroit du clic
+    TEXT        // Texte : ouverture du dialogue
+}
+
+fun AnnotationTool.strokeStyle(): StrokeStyle = when (this) {
+    AnnotationTool.PEN, AnnotationTool.MAGIC_DRAW -> StrokeStyle.SOLID
+    AnnotationTool.HIGHLIGHTER -> StrokeStyle.HIGHLIGHT
+    AnnotationTool.ERASER -> StrokeStyle.ERASER
+    AnnotationTool.SQUIGGLY -> StrokeStyle.UNDERLINE
+    AnnotationTool.STRIKE -> StrokeStyle.STRIKE
+    AnnotationTool.NOTE, AnnotationTool.CALLOUT -> StrokeStyle.NOTE
+    AnnotationTool.TEXT -> StrokeStyle.TEXT
+    AnnotationTool.LASSO -> StrokeStyle.SOLID
+}
 
 @Composable
 fun AnnotatablePdfPage(
@@ -70,6 +92,7 @@ fun AnnotatablePdfPage(
     selectedTextId: String? = null,
     onStrokeComplete: (Path) -> Unit,
     onTextRequest: (Offset) -> Unit,
+    onNoteRequest: (Offset) -> Unit = {},
     onTextSelected: (String?) -> Unit = {},
     onTextMoved: (String, Offset) -> Unit = { _, _ -> },
     onEditText: (String) -> Unit = {},
@@ -83,9 +106,10 @@ fun AnnotatablePdfPage(
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    var currentPath by remember { mutableStateOf<Path?>(null) }
+    // Points du trait en cours — liste au lieu de Path mutable pour éviter
+    // les recompositions coûteuses à chaque point (cause du délai de 1s).
+    var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
 
-    // Fond de la PAGE uniquement (pas de tout l'écran)
     val pageBackgroundColor = when (backgroundMode) {
         PageBackgroundMode.WHITE -> Color.White
         PageBackgroundMode.SEPIA -> Color(0xFFF5F0E1)
@@ -111,7 +135,6 @@ fun AnnotatablePdfPage(
                     val safeIndex = pageIndex.coerceIn(0, renderer.pageCount - 1)
                     val page = renderer.openPage(safeIndex)
                     try {
-                        // Limiter la taille du bitmap pour éviter OutOfMemoryError
                         val maxDimension = 2048
                         val scale = minOf(
                             1f,
@@ -140,13 +163,11 @@ fun AnnotatablePdfPage(
         }
     }
 
-    val isDrawingTool = currentTool != AnnotationTool.TEXT && currentTool != AnnotationTool.LASSO
+    val strokeStyle = currentTool.strokeStyle()
+    val isDrawingTool = strokeStyle != StrokeStyle.TEXT && strokeStyle != StrokeStyle.NOTE
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val constraintWidth = maxWidth
-        val constraintHeight = maxHeight
-
         when {
             bitmap == null -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -156,8 +177,8 @@ fun AnnotatablePdfPage(
             }
         }
 
-        // Calculer la taille de la page en respectant le ratio du PDF,
-        // en l'ajustant dans les contraintes disponibles.
+        val constraintWidth = maxWidth
+        val constraintHeight = maxHeight
         val pdfWidth = bitmap!!.width.toFloat()
         val pdfHeight = bitmap!!.height.toFloat()
         val scale = minOf(
@@ -167,7 +188,6 @@ fun AnnotatablePdfPage(
         val pageWidthDp = (pdfWidth * scale).dp
         val pageHeightDp = (pdfHeight * scale).dp
 
-        // La page elle-même : fond blanc ou sépia, ratio exact du PDF.
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -182,9 +202,8 @@ fun AnnotatablePdfPage(
                 contentScale = ContentScale.FillBounds
             )
 
-            // Zone de clic pour l'outil texte (en dessous des textes existants
-            // pour que ceux-ci puissent être cliqués en priorité)
-            if (currentTool == AnnotationTool.TEXT) {
+            // Zone de clic pour l'outil texte (en dessous des textes existants)
+            if (strokeStyle == StrokeStyle.TEXT) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -194,7 +213,18 @@ fun AnnotatablePdfPage(
                 )
             }
 
-            // Annotations texte existantes : sélectionnables et déplaçables
+            // Zone de clic pour les notes (tap place une note)
+            if (strokeStyle == StrokeStyle.NOTE) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures { offset -> onNoteRequest(offset) }
+                        }
+                )
+            }
+
+            // Annotations texte existantes
             annotations.texts.forEach { textAnn ->
                 val isSelected = textAnn.id == selectedTextId
                 Text(
@@ -241,7 +271,6 @@ fun AnnotatablePdfPage(
                         )
                 )
 
-                // Barre d'outils flottante au-dessus du texte sélectionné
                 if (isSelected) {
                     Row(
                         modifier = Modifier
@@ -269,33 +298,67 @@ fun AnnotatablePdfPage(
                 }
             }
 
-            // Calque de dessin par-dessus la page
-            Canvas(                modifier = Modifier
+            // Notes (icônes jaunes avec texte au survol/clic)
+            annotations.notes.forEach { note ->
+                Box(
+                    modifier = Modifier
+                        .offset { intOffset(note.position.x, note.position.y) }
+                        .size(28.dp)
+                        .background(note.color, RoundedCornerShape(50))
+                        .border(1.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(50))
+                        .clickable {
+                            // Afficher le contenu de la note — pour l'instant on utilise un Toast
+                            android.widget.Toast.makeText(
+                                context,
+                                note.note.ifBlank { "Note vide" },
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "💬",
+                        fontSize = 14.sp
+                    )
+                }
+            }
+
+            // Calque de dessin
+            Canvas(
+                modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(currentTool, isDrawingTool) {
                         if (!isDrawingTool) return@pointerInput
                         detectDragGestures(
                             onDragStart = { offset ->
-                                currentPath = Path().apply { moveTo(offset.x, offset.y) }
+                                currentPoints = listOf(offset)
                             },
                             onDrag = { change, _ ->
-                                currentPath?.lineTo(change.position.x, change.position.y)
+                                currentPoints = currentPoints + change.position
                             },
                             onDragEnd = {
-                                currentPath?.let { onStrokeComplete(it) }
-                                currentPath = null
+                                if (currentPoints.size >= 2) {
+                                    val path = Path().apply {
+                                        moveTo(currentPoints.first().x, currentPoints.first().y)
+                                        currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                                    }
+                                    onStrokeComplete(path)
+                                }
+                                currentPoints = emptyList()
                             },
                             onDragCancel = {
-                                currentPath = null
+                                currentPoints = emptyList()
                             }
                         )
                     }
             ) {
                 // Annotations de traits existantes
                 annotations.strokes.forEach { stroke ->
-                    val color = if (stroke.isEraser) pageBackgroundColor
-                    else if (stroke.isHighlighter) stroke.color.copy(alpha = 0.4f)
-                    else stroke.color
+                    val color = when {
+                        stroke.isEraser -> pageBackgroundColor
+                        stroke.isHighlighter -> stroke.color.copy(alpha = 0.4f)
+                        else -> stroke.color
+                    }
                     drawPath(
                         path = stroke.path,
                         color = color,
@@ -307,28 +370,67 @@ fun AnnotatablePdfPage(
                     )
                 }
 
-                // Chemin en cours de dessin
-                currentPath?.let { path ->
-                    val tool = currentTool
-                    val color = when (tool) {
-                        AnnotationTool.ERASER -> pageBackgroundColor
-                        AnnotationTool.HIGHLIGHTER -> toolStyle.color.copy(alpha = 0.4f)
-                        else -> toolStyle.color
+                // Trait en cours — style adapté à l'outil
+                if (currentPoints.size >= 2) {
+                    val path = Path().apply {
+                        moveTo(currentPoints.first().x, currentPoints.first().y)
+                        currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
                     }
-                    val width = when (tool) {
-                        AnnotationTool.ERASER -> strokeWidthPx * 4
-                        AnnotationTool.HIGHLIGHTER -> strokeWidthPx * 3
-                        else -> strokeWidthPx
-                    }
-                    drawPath(
-                        path = path,
-                        color = color,
-                        style = Stroke(
-                            width = width,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
+                    when (strokeStyle) {
+                        StrokeStyle.SOLID -> drawPath(
+                            path = path,
+                            color = toolStyle.color,
+                            style = Stroke(
+                                width = strokeWidthPx,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
                         )
-                    )
+                        StrokeStyle.HIGHLIGHT -> drawPath(
+                            path = path,
+                            color = toolStyle.color.copy(alpha = 0.4f),
+                            style = Stroke(
+                                width = strokeWidthPx * 3,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                        StrokeStyle.ERASER -> drawPath(
+                            path = path,
+                            color = pageBackgroundColor,
+                            style = Stroke(
+                                width = strokeWidthPx * 4,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                        StrokeStyle.UNDERLINE -> {
+                            // Ligne fine au "bas" du trait (offset vertical)
+                            drawPath(
+                                path = path,
+                                color = toolStyle.color,
+                                style = Stroke(
+                                    width = 2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
+                        StrokeStyle.STRIKE -> drawPath(
+                            path = path,
+                            color = toolStyle.color,
+                            style = Stroke(
+                                width = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                        )
+                        else -> drawPath(
+                            path = path,
+                            color = toolStyle.color,
+                            style = Stroke(width = strokeWidthPx)
+                        )
+                    }
                 }
             }
         }

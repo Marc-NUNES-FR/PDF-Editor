@@ -45,6 +45,8 @@ fun PdfReaderAnnotatorRoute(
     var showTextDialog by remember { mutableStateOf(false) }
     var textDialogPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var showModeMenu by remember { mutableStateOf(false) }
+    var showNoteDialog by remember { mutableStateOf(false) }
+    var noteDialogPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
 
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -236,6 +238,10 @@ fun PdfReaderAnnotatorRoute(
                             textDialogPosition = offset
                             showTextDialog = true
                         },
+                        onNoteRequest = { offset ->
+                            noteDialogPosition = offset
+                            showNoteDialog = true
+                        },
                         onTextSelected = { id ->
                             viewModel.selectTextAnnotation(activeTab.id, activeTab.currentPage, id)
                         },
@@ -290,10 +296,34 @@ fun PdfReaderAnnotatorRoute(
         )
     }
 
+    if (showNoteDialog && state.activeTabId != null && noteDialogPosition != null) {
+        NoteInputDialog(
+            onSave = { note ->
+                state.activeTabId?.let { tabId ->
+                    viewModel.addNote(
+                        tabId = tabId,
+                        note = NoteAnnotation(
+                            pageIndex = state.activeTab?.currentPage ?: 0,
+                            position = noteDialogPosition!!,
+                            note = note,
+                            color = state.toolStyle.color
+                        )
+                    )
+                }
+                showNoteDialog = false
+                noteDialogPosition = null
+            },
+            onDismiss = {
+                showNoteDialog = false
+                noteDialogPosition = null
+            }
+        )
+    }
+
     if (state.showCustomizeDialog) {
         CustomizeToolbarDialog(
             mode = state.mode,
-            hiddenTools = state.hiddenToolsByMode[state.mode] ?: emptySet(),
+            visibleTools = state.activeToolsFor(state.mode).toSet(),
             onToggleTool = { tool -> viewModel.toggleToolForMode(state.mode, tool) },
             onDismiss = { viewModel.setShowCustomizeDialog(false) }
         )
@@ -423,6 +453,13 @@ fun AnnotationToolbar(
         Color(0xFF9333EA)
     )
 
+    val strokeStyle = selectedTool.strokeStyle()
+    val showColor = strokeStyle !in setOf(StrokeStyle.ERASER)
+    val showStrokeWidth = strokeStyle in setOf(
+        StrokeStyle.SOLID, StrokeStyle.HIGHLIGHT, StrokeStyle.ERASER
+    )
+    val showEraserType = strokeStyle == StrokeStyle.ERASER
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -479,71 +516,88 @@ fun AnnotationToolbar(
             }
         }
 
-        // Rangée couleur + épaisseur + fond
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            palette.forEach { color ->
-                val selected = color == toolStyle.color
-                Surface(
-                    shape = CircleShape,
-                    border = BorderStroke(
-                        width = 2.dp,
-                        color = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clickable { onColorSelected(color) }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(3.dp)
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(color)
+        // Contrôles contextuels selon l'outil
+        if (showColor || showStrokeWidth || showEraserType) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Palette couleur (cachée pour la gomme)
+                if (showColor) {
+                    palette.forEach { color ->
+                        val selected = color == toolStyle.color
+                        Surface(
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                width = 2.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clickable { onColorSelected(color) }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(3.dp)
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                                    .background(color)
+                            )
+                        }
+                    }
+                }
+
+                // Type de gomme
+                if (showEraserType) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { /* TODO: toggle eraser type */ },
+                        label = { Text("Gomme : trait") },
+                        modifier = Modifier.height(32.dp)
                     )
                 }
+
+                Spacer(Modifier.weight(1f))
+
+                // Sélecteur de fond (toujours visible)
+                FilterChip(
+                    selected = backgroundMode == PageBackgroundMode.SEPIA,
+                    onClick = {
+                        onBackgroundModeChanged(
+                            if (backgroundMode == PageBackgroundMode.SEPIA) PageBackgroundMode.WHITE
+                            else PageBackgroundMode.SEPIA
+                        )
+                    },
+                    label = { Text(if (backgroundMode == PageBackgroundMode.SEPIA) "Sépia" else "Blanc") },
+                    modifier = Modifier.height(32.dp)
+                )
             }
-
-            Spacer(Modifier.weight(1f))
-
-            // Sélecteur de fond
-            FilterChip(
-                selected = backgroundMode == PageBackgroundMode.SEPIA,
-                onClick = {
-                    onBackgroundModeChanged(
-                        if (backgroundMode == PageBackgroundMode.SEPIA) PageBackgroundMode.WHITE
-                        else PageBackgroundMode.SEPIA
-                    )
-                },
-                label = { Text(if (backgroundMode == PageBackgroundMode.SEPIA) "Sépia" else "Blanc") },
-                modifier = Modifier.height(32.dp)
-            )
         }
 
-        // Slider épaisseur
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Épaisseur : ${toolStyle.strokeWidthDp.toInt()} dp",
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.width(120.dp)
-            )
-            Slider(
-                value = toolStyle.strokeWidthDp,
-                onValueChange = onStrokeWidthChanged,
-                valueRange = 1f..24f,
-                modifier = Modifier.weight(1f)
-            )
+        // Slider épaisseur (caché pour texte/note)
+        if (showStrokeWidth) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Épaisseur : ${toolStyle.strokeWidthDp.toInt()} dp",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.width(120.dp)
+                )
+                Slider(
+                    value = toolStyle.strokeWidthDp,
+                    onValueChange = onStrokeWidthChanged,
+                    valueRange = 1f..24f,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
@@ -638,6 +692,35 @@ fun TextInputDialog(
                 value = text,
                 onValueChange = { text = it },
                 placeholder = { Text("Entrez votre texte") },
+                singleLine = false,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { if (text.isNotBlank()) onSave(text.trim()) }) {
+                Text("AJOUTER")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("ANNULER") }
+        }
+    )
+}
+
+@Composable
+fun NoteInputDialog(
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ajouter une note") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text("Entrez votre note") },
                 singleLine = false,
                 modifier = Modifier.fillMaxWidth()
             )

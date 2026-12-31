@@ -99,9 +99,19 @@ data class TextAnnotation(
     val rotationDegrees: Float = 0f
 )
 
+/** Une note (icône + texte court) placée sur une page. */
+data class NoteAnnotation(
+    val id: String = UUID.randomUUID().toString(),
+    val pageIndex: Int,
+    val position: Offset,
+    val note: String = "",
+    val color: Color = Color(0xFFEAB308)
+)
+
 data class PageAnnotations(
     val strokes: List<StrokeAnnotation> = emptyList(),
-    val texts: List<TextAnnotation> = emptyList()
+    val texts: List<TextAnnotation> = emptyList(),
+    val notes: List<NoteAnnotation> = emptyList()
 )
 
 data class AnnotatorUiState(
@@ -115,6 +125,8 @@ data class AnnotatorUiState(
     val backgroundMode: PageBackgroundMode = PageBackgroundMode.WHITE,
     /** Outils masqués par mode (personnalisation de la barre d'outils) */
     val hiddenToolsByMode: Map<ReaderMode, Set<AnnotationTool>> = emptyMap(),
+    /** Outils explicitement visibles par mode (null = utiliser les defaults) */
+    val customToolsByMode: Map<ReaderMode, Set<AnnotationTool>> = emptyMap(),
     /** Annotation texte actuellement sélectionnée (pour édition/déplacement) */
     val selectedTextAnnotationId: String? = null,
     /** Annotations par onglet : tabId -> pageIndex -> annotations */
@@ -129,10 +141,37 @@ data class AnnotatorUiState(
     fun textAnnotationById(tabId: String, pageIndex: Int, id: String): TextAnnotation? =
         annotationsFor(tabId, pageIndex).texts.firstOrNull { it.id == id }
 
+    /** Outils par défaut pour chaque mode de lecture. */
+    fun defaultToolsFor(mode: ReaderMode): List<AnnotationTool> = when (mode) {
+        ReaderMode.VIEW -> emptyList()
+        ReaderMode.ANNOTATE -> listOf(
+            AnnotationTool.TEXT,
+            AnnotationTool.NOTE,
+            AnnotationTool.CALLOUT,
+            AnnotationTool.HIGHLIGHTER,
+            AnnotationTool.STRIKE,
+            AnnotationTool.SQUIGGLY
+        )
+        ReaderMode.DRAW -> listOf(
+            AnnotationTool.PEN,
+            AnnotationTool.MAGIC_DRAW,
+            AnnotationTool.ERASER
+        )
+        ReaderMode.INSERT -> listOf(AnnotationTool.TEXT, AnnotationTool.NOTE)
+        ReaderMode.MEASURE -> emptyList()
+        ReaderMode.STYLES -> listOf(AnnotationTool.PEN, AnnotationTool.HIGHLIGHTER)
+        ReaderMode.FILL_AND_SIGN -> listOf(AnnotationTool.TEXT, AnnotationTool.NOTE)
+        ReaderMode.FORM_PREPARE -> listOf(AnnotationTool.TEXT)
+        ReaderMode.CONVERT -> emptyList()
+        ReaderMode.REDACT -> listOf(AnnotationTool.HIGHLIGHTER, AnnotationTool.STRIKE)
+    }
+
     /** Outils visibles dans la barre pour le mode donné. */
     fun activeToolsFor(mode: ReaderMode): List<AnnotationTool> {
+        val custom = customToolsByMode[mode]
+        if (custom != null) return AnnotationTool.entries.filter { it in custom }
         val hidden = hiddenToolsByMode[mode] ?: emptySet()
-        return AnnotationTool.entries.filter { it !in hidden }
+        return defaultToolsFor(mode).filter { it !in hidden }
     }
 }
 
@@ -236,10 +275,10 @@ class AnnotatorViewModel : ViewModel() {
     /** Active/désactive la visibilité d'un outil dans la barre du mode donné. */
     fun toggleToolForMode(mode: ReaderMode, tool: AnnotationTool) {
         _uiState.update { state ->
-            val hidden = state.hiddenToolsByMode[mode] ?: emptySet()
-            val newHidden = if (tool in hidden) hidden - tool else hidden + tool
+            val current = state.activeToolsFor(mode).toSet()
+            val newSet = if (tool in current) current - tool else current + tool
             state.copy(
-                hiddenToolsByMode = state.hiddenToolsByMode + (mode to newHidden)
+                customToolsByMode = state.customToolsByMode + (mode to newSet)
             )
         }
     }
@@ -346,6 +385,38 @@ class AnnotatorViewModel : ViewModel() {
                     .apply {
                         val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
                         tabMap[annotation.pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    fun addNote(tabId: String, note: NoteAnnotation) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, note.pageIndex)
+            val newPageAnns = pageAnns.copy(notes = pageAnns.notes + note)
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[note.pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    fun deleteNote(tabId: String, pageIndex: Int, id: String) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            val newPageAnns = pageAnns.copy(notes = pageAnns.notes.filterNot { it.id == id })
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
                         put(tabId, tabMap)
                     }
             )
