@@ -113,6 +113,7 @@ fun PdfReaderAnnotatorRoute(
                 // Barre d'outils d'annotation
                 if (state.mode == ReaderMode.ANNOTATE || state.mode == ReaderMode.DRAW) {
                     AnnotationToolbar(
+                        tools = state.activeToolsFor(state.mode),
                         selectedTool = state.selectedTool,
                         toolStyle = state.toolStyle,
                         backgroundMode = state.backgroundMode,
@@ -120,6 +121,7 @@ fun PdfReaderAnnotatorRoute(
                         onColorSelected = { viewModel.updateStyle(color = it) },
                         onStrokeWidthChanged = { viewModel.updateStyle(strokeWidthDp = it) },
                         onBackgroundModeChanged = viewModel::setBackgroundMode,
+                        onCustomize = { viewModel.setShowCustomizeDialog(true) },
                         onUndo = {
                             state.activeTabId?.let { tabId ->
                                 viewModel.undoLastStroke(tabId, state.activeTab?.currentPage ?: 0)
@@ -229,6 +231,15 @@ fun PdfReaderAnnotatorRoute(
             }
         )
     }
+
+    if (state.showCustomizeDialog) {
+        CustomizeToolbarDialog(
+            mode = state.mode,
+            hiddenTools = state.hiddenToolsByMode[state.mode] ?: emptySet(),
+            onToggleTool = { tool -> viewModel.toggleToolForMode(state.mode, tool) },
+            onDismiss = { viewModel.setShowCustomizeDialog(false) }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -301,6 +312,7 @@ fun DocumentTabBar(
 
 @Composable
 fun AnnotationToolbar(
+    tools: List<AnnotationTool>,
     selectedTool: AnnotationTool,
     toolStyle: ToolStyle,
     backgroundMode: PageBackgroundMode,
@@ -308,6 +320,7 @@ fun AnnotationToolbar(
     onColorSelected: (Color) -> Unit,
     onStrokeWidthChanged: (Float) -> Unit,
     onBackgroundModeChanged: (PageBackgroundMode) -> Unit,
+    onCustomize: () -> Unit,
     onUndo: () -> Unit,
     onClearPage: () -> Unit,
     modifier: Modifier = Modifier
@@ -331,7 +344,7 @@ fun AnnotationToolbar(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            items(AnnotationTool.entries) { tool ->
+            items(tools) { tool ->
                 val isSelected = tool == selectedTool
                 IconButton(
                     onClick = { onToolSelected(tool) },
@@ -359,6 +372,11 @@ fun AnnotationToolbar(
                         .height(24.dp)
                         .background(MaterialTheme.colorScheme.outlineVariant)
                 )
+            }
+            item {
+                IconButton(onClick = onCustomize) {
+                    Icon(Icons.Outlined.Tune, contentDescription = "Modifier la barre d'outils")
+                }
             }
             item {
                 IconButton(onClick = onUndo) {

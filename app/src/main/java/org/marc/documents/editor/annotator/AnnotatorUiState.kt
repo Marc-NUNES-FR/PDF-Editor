@@ -106,6 +106,8 @@ data class AnnotatorUiState(
     val activeTabId: String? = null,
     val showCustomizeDialog: Boolean = false,
     val backgroundMode: PageBackgroundMode = PageBackgroundMode.WHITE,
+    /** Outils masqués par mode (personnalisation de la barre d'outils) */
+    val hiddenToolsByMode: Map<ReaderMode, Set<AnnotationTool>> = emptyMap(),
     /** Annotations par onglet : tabId -> pageIndex -> annotations */
     val annotationsByTab: Map<String, Map<Int, PageAnnotations>> = emptyMap()
 ) {
@@ -114,6 +116,12 @@ data class AnnotatorUiState(
 
     fun annotationsFor(tabId: String, pageIndex: Int): PageAnnotations =
         annotationsByTab[tabId]?.get(pageIndex) ?: PageAnnotations()
+
+    /** Outils visibles dans la barre pour le mode donné. */
+    fun activeToolsFor(mode: ReaderMode): List<AnnotationTool> {
+        val hidden = hiddenToolsByMode[mode] ?: emptySet()
+        return AnnotationTool.entries.filter { it !in hidden }
+    }
 }
 
 class AnnotatorViewModel : ViewModel() {
@@ -205,6 +213,21 @@ class AnnotatorViewModel : ViewModel() {
 
     fun setBackgroundMode(mode: PageBackgroundMode) {
         _uiState.update { it.copy(backgroundMode = mode) }
+    }
+
+    fun setShowCustomizeDialog(show: Boolean) {
+        _uiState.update { it.copy(showCustomizeDialog = show) }
+    }
+
+    /** Active/désactive la visibilité d'un outil dans la barre du mode donné. */
+    fun toggleToolForMode(mode: ReaderMode, tool: AnnotationTool) {
+        _uiState.update { state ->
+            val hidden = state.hiddenToolsByMode[mode] ?: emptySet()
+            val newHidden = if (tool in hidden) hidden - tool else hidden + tool
+            state.copy(
+                hiddenToolsByMode = state.hiddenToolsByMode + (mode to newHidden)
+            )
+        }
     }
 
     fun addStroke(tabId: String, stroke: StrokeAnnotation) {
