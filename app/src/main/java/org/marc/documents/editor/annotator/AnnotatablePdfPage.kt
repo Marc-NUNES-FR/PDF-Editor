@@ -32,7 +32,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,13 +84,6 @@ fun AnnotatablePdfPage(
     val density = LocalDensity.current
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-
-    // Recycler l'ancien bitmap quand il change ou à la destruction
-    DisposableEffect(bitmap) {
-        onDispose {
-            bitmap?.recycle()
-        }
-    }
 
     var currentPath by remember { mutableStateOf<Path?>(null) }
 
