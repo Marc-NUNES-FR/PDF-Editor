@@ -97,7 +97,13 @@ fun PdfReaderAnnotatorRoute(
                     }
                 }
             } else {
-                Text("${activeTab.displayName} — Page ${activeTab.currentPage + 1} / ${activeTab.pageCount}")
+                activeTab.uri?.let { uri ->
+                    PdfPageViewer(
+                        uri = uri,
+                        pageIndex = activeTab.currentPage,
+                        modifier = Modifier.fillMaxSize().padding(16.dp)
+                    )
+                } ?: Text("${activeTab.displayName} — Page ${activeTab.currentPage + 1} / ${activeTab.pageCount}")
             }
 
             if (state.showStylePopover) {
