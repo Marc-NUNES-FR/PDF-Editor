@@ -34,6 +34,8 @@ import androidx.compose.material.icons.outlined.CopyAll
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.HideSource
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -366,65 +368,110 @@ fun AnnotatablePdfPage(
                     val textWidth = textLayout.size.width.toFloat()
                     val textHeight = textLayout.size.height.toFloat()
 
-                    // Panneau de style contextuel à côté du texte sélectionné
-                    TextStyleContextPanel(
-                        annotation = textAnn,
-                        onColorChange = { color ->
-                            onTextStyleUpdate(textAnn.id, textAnn.copy(color = color))
-                        },
-                        onSizeChange = { size ->
-                            onTextStyleUpdate(textAnn.id, textAnn.copy(textSizeSp = size))
-                        },
-                        onFontChange = { font ->
-                            onTextStyleUpdate(textAnn.id, textAnn.copy(fontFamily = font))
-                        },
-                        onBoldToggle = {
-                            onTextStyleUpdate(textAnn.id, textAnn.copy(bold = !textAnn.bold))
-                        },
-                        onItalicToggle = {
-                            onTextStyleUpdate(textAnn.id, textAnn.copy(italic = !textAnn.italic))
-                        },
-                        onDuplicate = { onDuplicateText(textAnn.id) },
-                        onRotate = { onRotateText(textAnn.id) },
-                        onDelete = { onDeleteText(textAnn.id) },
-                        modifier = Modifier.offset {
-                            intOffset(
-                                textAnn.position.x,
-                                (textAnn.position.y - 120.dp.toPx()).coerceAtLeast(0f)
-                            )
+                    // Barre d'outils flottante au-dessus du texte (icônes → popup au clic)
+                    var showTextMenu by remember(textAnn.id) { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier
+                            .offset {
+                                intOffset(
+                                    textAnn.position.x,
+                                    (textAnn.position.y - 48.dp.toPx()).coerceAtLeast(0f)
+                                )
+                            }
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        FloatingToolButton(Icons.Outlined.Palette, "Couleur") { onEditText(textAnn.id) }
+                        FloatingToolButton(Icons.Outlined.Edit, "Modifier") { onEditText(textAnn.id) }
+                        FloatingToolButton(Icons.Outlined.CopyAll, "Dupliquer") { onDuplicateText(textAnn.id) }
+                        FloatingToolButton(Icons.Outlined.DeleteOutline, "Supprimer") { onDeleteText(textAnn.id) }
+                        Box {
+                            FloatingToolButton(Icons.Outlined.MoreVert, "Plus") {
+                                showTextMenu = true
+                            }
+                            androidx.compose.material3.DropdownMenu(
+                                expanded = showTextMenu,
+                                onDismissRequest = { showTextMenu = false }
+                            ) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Dupliquer") },
+                                    onClick = {
+                                        showTextMenu = false
+                                        onDuplicateText(textAnn.id)
+                                    }
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("Aplatir") },
+                                    enabled = false,
+                                    onClick = { showTextMenu = false }
+                                )
+                            }
                         }
-                    )
+                    }
 
-                    // Poignées de redimensionnement aux 4 coins
+                    // Bouton de rotation en dessous du texte
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                intOffset(
+                                    textAnn.position.x + textWidth / 2 - 16.dp.toPx(),
+                                    textAnn.position.y + textHeight + 8.dp.toPx()
+                                )
+                            }
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50))
+                            .clickable { onRotateText(textAnn.id) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.RotateRight,
+                            contentDescription = "Pivoter",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    // Poignées de redimensionnement : 4 coins + 4 milieux des côtés
                     val handleSize = with(density) { 12.dp.toPx() }
-                    val corners = listOf(
-                        Offset(textAnn.position.x, textAnn.position.y), // haut-gauche
-                        Offset(textAnn.position.x + textWidth, textAnn.position.y), // haut-droit
-                        Offset(textAnn.position.x, textAnn.position.y + textHeight), // bas-gauche
-                        Offset(textAnn.position.x + textWidth, textAnn.position.y + textHeight) // bas-droit
+                    val cx = textAnn.position.x + textWidth / 2f
+                    val cy = textAnn.position.y + textHeight / 2f
+                    val center = Offset(cx, cy)
+                    val handles = listOf(
+                        Offset(textAnn.position.x, textAnn.position.y), // coin haut-gauche
+                        Offset(cx, textAnn.position.y), // milieu haut
+                        Offset(textAnn.position.x + textWidth, textAnn.position.y), // coin haut-droit
+                        Offset(textAnn.position.x + textWidth, cy), // milieu droit
+                        Offset(textAnn.position.x + textWidth, textAnn.position.y + textHeight), // coin bas-droit
+                        Offset(cx, textAnn.position.y + textHeight), // milieu bas
+                        Offset(textAnn.position.x, textAnn.position.y + textHeight), // coin bas-gauche
+                        Offset(textAnn.position.x, cy) // milieu gauche
                     )
-                    corners.forEachIndexed { index, corner ->
+                    handles.forEachIndexed { index, handlePos ->
                         Box(
                             modifier = Modifier
-                                .offset { intOffset(corner.x - handleSize / 2, corner.y - handleSize / 2) }
+                                .offset { intOffset(handlePos.x - handleSize / 2, handlePos.y - handleSize / 2) }
                                 .size(12.dp)
                                 .background(Color.White, RoundedCornerShape(50))
                                 .border(2.dp, Color(0xFF2563EB), RoundedCornerShape(50))
                                 .pointerInput(textAnn.id, index) {
-                                    val opposite = corners[3 - index] // coin opposé
                                     val startSize = textAnn.textSizeSp
                                     var startDist = 1f
                                     detectDragGestures(
                                         onDragStart = {
                                             startDist = kotlin.math.hypot(
-                                                corner.x - opposite.x,
-                                                corner.y - opposite.y
+                                                handlePos.x - center.x,
+                                                handlePos.y - center.y
                                             ).coerceAtLeast(1f)
                                         },
                                         onDrag = { change, _ ->
                                             val currentDist = kotlin.math.hypot(
-                                                change.position.x - opposite.x,
-                                                change.position.y - opposite.y
+                                                change.position.x - center.x,
+                                                change.position.y - center.y
                                             )
                                             val ratio = (currentDist / startDist).coerceIn(0.3f, 3f)
                                             onTextResize(textAnn.id, (startSize * ratio).coerceIn(8f, 72f))
@@ -795,112 +842,6 @@ fun AnnotatablePdfPage(
 
 private fun intOffset(x: Float, y: Float): androidx.compose.ui.unit.IntOffset =
     androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt())
-
-private val stylePalette = listOf(
-    Color.Black, Color(0xFF2563EB), Color(0xFFDC2626),
-    Color(0xFF16A34A), Color(0xFFEA580C), Color(0xFF9333EA)
-)
-
-@Composable
-private fun TextStyleContextPanel(
-    annotation: TextAnnotation,
-    onColorChange: (Color) -> Unit,
-    onSizeChange: (Float) -> Unit,
-    onFontChange: (String) -> Unit,
-    onBoldToggle: () -> Unit,
-    onItalicToggle: () -> Unit,
-    onDuplicate: () -> Unit,
-    onRotate: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        // Palette de couleurs
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            stylePalette.forEach { color ->
-                Box(
-                    modifier = Modifier
-                        .size(20.dp)
-                        .background(color, RoundedCornerShape(50))
-                        .then(
-                            if (annotation.color == color) Modifier.border(2.dp, Color.Black, RoundedCornerShape(50))
-                            else Modifier
-                        )
-                        .clickable { onColorChange(color) }
-                )
-            }
-        }
-        // Taille + police + styles
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-        ) {
-            Text("Taille", fontSize = 10.sp)
-            androidx.compose.material3.Slider(
-                value = annotation.textSizeSp,
-                onValueChange = onSizeChange,
-                valueRange = 8f..72f,
-                modifier = Modifier.width(80.dp)
-            )
-            Text("${annotation.textSizeSp.toInt()}sp", fontSize = 10.sp)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf("Default" to "Aa", "Serif" to "Aa", "Monospace" to "Aa").forEach { (font, label) ->
-                val isActive = annotation.fontFamily == font
-                TextButtonInline(
-                    label = label,
-                    active = isActive,
-                    onClick = { onFontChange(font) }
-                )
-            }
-            StyleToggleButton(
-                label = "B",
-                active = annotation.bold,
-                onClick = onBoldToggle
-            )
-            StyleToggleButton(
-                label = "I",
-                active = annotation.italic,
-                onClick = onItalicToggle
-            )
-        }
-        // Actions
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            FloatingToolButton(Icons.Outlined.CopyAll, "Dupliquer") { onDuplicate() }
-            FloatingToolButton(Icons.Outlined.RotateRight, "Pivoter") { onRotate() }
-            FloatingToolButton(Icons.Outlined.DeleteOutline, "Supprimer") { onDelete() }
-        }
-    }
-}
-
-@Composable
-private fun TextButtonInline(label: String, active: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .background(
-                if (active) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.surfaceVariant,
-                RoundedCornerShape(4.dp)
-            )
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, fontSize = 12.sp, color = if (active) Color.White else Color.Black)
-    }
-}
-
-@Composable
-private fun StyleToggleButton(label: String, active: Boolean, onClick: () -> Unit) {
-    TextButtonInline(label = label, active = active, onClick = onClick)
-}
 
 @Composable
 private fun FloatingToolButton(
