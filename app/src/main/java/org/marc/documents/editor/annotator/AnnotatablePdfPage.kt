@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -116,6 +117,7 @@ fun AnnotatablePdfPage(
     onRotateText: (String) -> Unit = {},
     onDeleteText: (String) -> Unit = {},
     onTextResize: (String, Float) -> Unit = { _, _ -> },
+    onTextStyleUpdate: (String, TextAnnotation) -> Unit = { _, _ -> },
     onLassoComplete: (List<Offset>) -> Unit = {},
     selectedLassoId: String? = null,
     onLassoSelected: (String?) -> Unit = {},
@@ -364,26 +366,34 @@ fun AnnotatablePdfPage(
                     val textWidth = textLayout.size.width.toFloat()
                     val textHeight = textLayout.size.height.toFloat()
 
-                    // Barre d'outils flottante au-dessus du texte
-                    Row(
-                        modifier = Modifier
-                            .offset {
-                                intOffset(
-                                    textAnn.position.x,
-                                    (textAnn.position.y - 48.dp.toPx()).coerceAtLeast(0f)
-                                )
-                            }
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        FloatingToolButton(Icons.Outlined.Edit, "Modifier") { onEditText(textAnn.id) }
-                        FloatingToolButton(Icons.Outlined.CopyAll, "Dupliquer") { onDuplicateText(textAnn.id) }
-                        FloatingToolButton(Icons.Outlined.RotateRight, "Pivoter") { onRotateText(textAnn.id) }
-                        FloatingToolButton(Icons.Outlined.DeleteOutline, "Supprimer") { onDeleteText(textAnn.id) }
-                    }
+                    // Panneau de style contextuel à côté du texte sélectionné
+                    TextStyleContextPanel(
+                        annotation = textAnn,
+                        onColorChange = { color ->
+                            onTextStyleUpdate(textAnn.id, textAnn.copy(color = color))
+                        },
+                        onSizeChange = { size ->
+                            onTextStyleUpdate(textAnn.id, textAnn.copy(textSizeSp = size))
+                        },
+                        onFontChange = { font ->
+                            onTextStyleUpdate(textAnn.id, textAnn.copy(fontFamily = font))
+                        },
+                        onBoldToggle = {
+                            onTextStyleUpdate(textAnn.id, textAnn.copy(bold = !textAnn.bold))
+                        },
+                        onItalicToggle = {
+                            onTextStyleUpdate(textAnn.id, textAnn.copy(italic = !textAnn.italic))
+                        },
+                        onDuplicate = { onDuplicateText(textAnn.id) },
+                        onRotate = { onRotateText(textAnn.id) },
+                        onDelete = { onDeleteText(textAnn.id) },
+                        modifier = Modifier.offset {
+                            intOffset(
+                                textAnn.position.x,
+                                (textAnn.position.y - 120.dp.toPx()).coerceAtLeast(0f)
+                            )
+                        }
+                    )
 
                     // Poignées de redimensionnement aux 4 coins
                     val handleSize = with(density) { 12.dp.toPx() }
@@ -785,6 +795,112 @@ fun AnnotatablePdfPage(
 
 private fun intOffset(x: Float, y: Float): androidx.compose.ui.unit.IntOffset =
     androidx.compose.ui.unit.IntOffset(x.toInt(), y.toInt())
+
+private val stylePalette = listOf(
+    Color.Black, Color(0xFF2563EB), Color(0xFFDC2626),
+    Color(0xFF16A34A), Color(0xFFEA580C), Color(0xFF9333EA)
+)
+
+@Composable
+private fun TextStyleContextPanel(
+    annotation: TextAnnotation,
+    onColorChange: (Color) -> Unit,
+    onSizeChange: (Float) -> Unit,
+    onFontChange: (String) -> Unit,
+    onBoldToggle: () -> Unit,
+    onItalicToggle: () -> Unit,
+    onDuplicate: () -> Unit,
+    onRotate: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        // Palette de couleurs
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            stylePalette.forEach { color ->
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .background(color, RoundedCornerShape(50))
+                        .then(
+                            if (annotation.color == color) Modifier.border(2.dp, Color.Black, RoundedCornerShape(50))
+                            else Modifier
+                        )
+                        .clickable { onColorChange(color) }
+                )
+            }
+        }
+        // Taille + police + styles
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Text("Taille", fontSize = 10.sp)
+            androidx.compose.material3.Slider(
+                value = annotation.textSizeSp,
+                onValueChange = onSizeChange,
+                valueRange = 8f..72f,
+                modifier = Modifier.width(80.dp)
+            )
+            Text("${annotation.textSizeSp.toInt()}sp", fontSize = 10.sp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf("Default" to "Aa", "Serif" to "Aa", "Monospace" to "Aa").forEach { (font, label) ->
+                val isActive = annotation.fontFamily == font
+                TextButtonInline(
+                    label = label,
+                    active = isActive,
+                    onClick = { onFontChange(font) }
+                )
+            }
+            StyleToggleButton(
+                label = "B",
+                active = annotation.bold,
+                onClick = onBoldToggle
+            )
+            StyleToggleButton(
+                label = "I",
+                active = annotation.italic,
+                onClick = onItalicToggle
+            )
+        }
+        // Actions
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            FloatingToolButton(Icons.Outlined.CopyAll, "Dupliquer") { onDuplicate() }
+            FloatingToolButton(Icons.Outlined.RotateRight, "Pivoter") { onRotate() }
+            FloatingToolButton(Icons.Outlined.DeleteOutline, "Supprimer") { onDelete() }
+        }
+    }
+}
+
+@Composable
+private fun TextButtonInline(label: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .background(
+                if (active) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(4.dp)
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, fontSize = 12.sp, color = if (active) Color.White else Color.Black)
+    }
+}
+
+@Composable
+private fun StyleToggleButton(label: String, active: Boolean, onClick: () -> Unit) {
+    TextButtonInline(label = label, active = active, onClick = onClick)
+}
 
 @Composable
 private fun FloatingToolButton(

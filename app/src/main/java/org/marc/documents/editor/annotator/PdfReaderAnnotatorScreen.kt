@@ -304,6 +304,13 @@ fun PdfReaderAnnotatorRoute(
                                 id = id
                             ) { it.copy(textSizeSp = newSizeSp) }
                         },
+                        onTextStyleUpdate = { id, updated ->
+                            viewModel.updateTextAnnotation(
+                                tabId = activeTab.id,
+                                pageIndex = activeTab.currentPage,
+                                id = id
+                            ) { updated }
+                        },
                         onLassoComplete = { points ->
                             viewModel.addLasso(
                                 tabId = activeTab.id,
