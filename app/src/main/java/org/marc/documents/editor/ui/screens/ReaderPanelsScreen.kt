@@ -170,7 +170,7 @@ fun MoreOptionsDrawerContent(
         "Exporter les pages annotées" to Icons.Outlined.IosShare,
         "Exporter" to Icons.Outlined.FileUpload,
         "Imprimer" to Icons.Outlined.Print,
-        "Modifier les pages" to Icons.Outlined.EditDocument,
+        "Modifier les pages" to Icons.Outlined.Edit,
         "Onglets" to Icons.Outlined.Tab,
         "Ajouter à l'écran d'accueil" to Icons.Outlined.AddToHomeScreen,
         "Paramètres de l'application" to Icons.Outlined.Settings,

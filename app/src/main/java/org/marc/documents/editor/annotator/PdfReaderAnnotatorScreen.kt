@@ -115,6 +115,7 @@ fun PdfReaderAnnotatorRoute(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DocumentTabBar(
     tabs: List<DocumentTab>,
