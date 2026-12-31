@@ -19,6 +19,27 @@
 
 ---
 
+## GitHub Actions workflows
+
+Located in `.github/workflows/`. Adapted from the Calculator repo with PDF-Editor specifics:
+
+| Workflow | Trigger | Description |
+|----------|---------|-------------|
+| `build-apk.yml` | PR to main, manual | Builds debug + release APK, uploads artifacts |
+| `release-apk.yml` | Push tag `v*`, manual | Creates GitHub Release with APK + zip + tar.gz |
+| `backup-apk.yml` | Nightly 2:30 UTC, manual | Stores debug APK on `backup` branch (keeps last 2) |
+| `cleanup-merged-pr-branches.yml` | Manual | Deletes branches of merged PRs |
+| `cleanup-workflow-runs.yml` | Manual | Deletes old workflow runs |
+| `crowdin-sync.yml` | Manual | Syncs translations with Crowdin (needs crowdin.yml + token) |
+| `crowdin-unapprove.yml` | Manual | Removes all Crowdin approvals |
+| `greetings.yml` | Every 3h, manual | Welcome messages on new issues/PRs |
+| `night-maintenance.yml` | Nightly 2:00 UTC, manual | Triggers nightly workflows |
+
+Secrets used: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (signing),
+`CROWDIN_PERSONAL_TOKEN` (Crowdin workflows only).
+
+---
+
 ## Local build environment
 
 The sandbox may be wiped between sessions. Check `/tmp` first and reinstall if missing.
