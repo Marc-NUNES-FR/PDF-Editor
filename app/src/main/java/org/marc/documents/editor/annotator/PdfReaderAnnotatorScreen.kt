@@ -145,7 +145,7 @@ fun PdfReaderAnnotatorRoute(
                                     pageIndex = activeTab.currentPage,
                                     path = path,
                                     color = state.toolStyle.color,
-                                    strokeWidth = with(density) { toPx(state.toolStyle.strokeWidthDp) },
+                                    strokeWidth = with(density) { state.toolStyle.strokeWidthDp.dp.toPx() },
                                     isHighlighter = isHighlighter,
                                     isEraser = isEraser
                                 )
