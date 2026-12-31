@@ -119,7 +119,8 @@ data class LassoAnnotation(
     val id: String = UUID.randomUUID().toString(),
     val pageIndex: Int,
     val points: List<Offset>,
-    val color: Color = Color(0xFF2563EB)
+    val color: Color = Color(0xFF2563EB),
+    val redacted: Boolean = false
 )
 
 data class PageAnnotations(
@@ -144,6 +145,8 @@ data class AnnotatorUiState(
     val customToolsByMode: Map<ReaderMode, Set<AnnotationTool>> = emptyMap(),
     /** Annotation texte actuellement sélectionnée (pour édition/déplacement) */
     val selectedTextAnnotationId: String? = null,
+    /** Sélection lasso actuellement sélectionnée */
+    val selectedLassoId: String? = null,
     /** Annotations par onglet : tabId -> pageIndex -> annotations */
     val annotationsByTab: Map<String, Map<Int, PageAnnotations>> = emptyMap()
 ) {
@@ -446,6 +449,29 @@ class AnnotatorViewModel : ViewModel() {
         _uiState.update { state ->
             val pageAnns = state.annotationsFor(tabId, pageIndex)
             val newPageAnns = pageAnns.copy(lassos = pageAnns.lassos.filterNot { it.id == id })
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    },
+                selectedLassoId = if (state.selectedLassoId == id) null else state.selectedLassoId
+            )
+        }
+    }
+
+    fun selectLasso(id: String?) {
+        _uiState.update { it.copy(selectedLassoId = id) }
+    }
+
+    fun redactLasso(tabId: String, pageIndex: Int, id: String) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            val newPageAnns = pageAnns.copy(
+                lassos = pageAnns.lassos.map { if (it.id == id) it.copy(redacted = true) else it }
+            )
             state.copy(
                 annotationsByTab = state.annotationsByTab
                     .toMutableMap()

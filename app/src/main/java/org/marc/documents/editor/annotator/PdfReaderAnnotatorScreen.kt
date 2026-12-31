@@ -313,6 +313,14 @@ fun PdfReaderAnnotatorRoute(
                                 )
                             )
                         },
+                        selectedLassoId = state.selectedLassoId,
+                        onLassoSelected = { viewModel.selectLasso(it) },
+                        onLassoRedact = { id ->
+                            viewModel.redactLasso(activeTab.id, activeTab.currentPage, id)
+                        },
+                        onLassoDelete = { id ->
+                            viewModel.deleteLasso(activeTab.id, activeTab.currentPage, id)
+                        },
                         interactionsEnabled = state.mode != ReaderMode.VIEW,
                         modifier = Modifier.fillMaxSize()
                     )

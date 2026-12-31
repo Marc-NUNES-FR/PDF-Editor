@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CopyAll
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.HideSource
 import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -112,6 +113,10 @@ fun AnnotatablePdfPage(
     onDeleteText: (String) -> Unit = {},
     onTextResize: (String, Float) -> Unit = { _, _ -> },
     onLassoComplete: (List<Offset>) -> Unit = {},
+    selectedLassoId: String? = null,
+    onLassoSelected: (String?) -> Unit = {},
+    onLassoRedact: (String) -> Unit = {},
+    onLassoDelete: (String) -> Unit = {},
     interactionsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -470,7 +475,7 @@ fun AnnotatablePdfPage(
                             )
                         }
                 ) {
-                    // Lassos existants (bord pointillé bleu)
+                    // Lassos existants
                     annotations.lassos.forEach { lasso ->
                         if (lasso.points.size >= 3) {
                             val path = Path().apply {
@@ -478,23 +483,29 @@ fun AnnotatablePdfPage(
                                 lasso.points.drop(1).forEach { lineTo(it.x, it.y) }
                                 close()
                             }
-                            drawPath(
-                                path = path,
-                                color = lasso.color.copy(alpha = 0.7f),
-                                style = Stroke(
-                                    width = 2.dp.toPx(),
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round,
-                                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                                        floatArrayOf(8f, 4f), 0f
+                            if (lasso.redacted) {
+                                // Rédigé : rempli de noir opaque
+                                drawPath(path = path, color = Color.Black)
+                            } else {
+                                val isSel = lasso.id == selectedLassoId
+                                drawPath(
+                                    path = path,
+                                    color = lasso.color.copy(alpha = if (isSel) 1f else 0.7f),
+                                    style = Stroke(
+                                        width = if (isSel) 3.dp.toPx() else 2.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round,
+                                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                                            floatArrayOf(8f, 4f), 0f
+                                        )
                                     )
                                 )
-                            )
-                            // Fond semi-transparent
-                            drawPath(
-                                path = path,
-                                color = lasso.color.copy(alpha = 0.08f)
-                            )
+                                // Fond semi-transparent
+                                drawPath(
+                                    path = path,
+                                    color = lasso.color.copy(alpha = if (isSel) 0.15f else 0.08f)
+                                )
+                            }
                         }
                     }
 
@@ -656,6 +667,49 @@ fun AnnotatablePdfPage(
                         }
 
                         c.restore()
+                    }
+                }
+            }
+
+            // Zones interactives pour les lassos (tap pour sélectionner)
+            if (interactionsEnabled) {
+                annotations.lassos.forEach { lasso ->
+                    if (lasso.points.size >= 3 && !lasso.redacted) {
+                        val xs = lasso.points.map { it.x }
+                        val ys = lasso.points.map { it.y }
+                        val left = xs.minOrNull() ?: 0f
+                        val top = ys.minOrNull() ?: 0f
+                        val right = xs.maxOrNull() ?: 0f
+                        val bottom = ys.maxOrNull() ?: 0f
+                        val isSel = lasso.id == selectedLassoId
+                        Box(
+                            modifier = Modifier
+                                .offset { intOffset(left, top) }
+                                .width(with(density) { (right - left).coerceAtLeast(1f).toDp() })
+                                .height(with(density) { (bottom - top).coerceAtLeast(1f).toDp() })
+                                .clickable { onLassoSelected(if (isSel) null else lasso.id) }
+                        )
+                        if (isSel) {
+                            // Menu contextuel au-dessus de la sélection
+                            Row(
+                                modifier = Modifier
+                                    .offset { intOffset(left, (top - 48.dp.toPx()).coerceAtLeast(0f)) }
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                FloatingToolButton(Icons.Outlined.HideSource, "Rédiger") {
+                                    onLassoRedact(lasso.id)
+                                    onLassoSelected(null)
+                                }
+                                FloatingToolButton(Icons.Outlined.DeleteOutline, "Supprimer") {
+                                    onLassoDelete(lasso.id)
+                                    onLassoSelected(null)
+                                }
+                            }
+                        }
                     }
                 }
             }
