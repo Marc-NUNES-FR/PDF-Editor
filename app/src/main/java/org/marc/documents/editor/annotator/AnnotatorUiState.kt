@@ -89,7 +89,10 @@ data class TextAnnotation(
     val text: String,
     val position: Offset,
     val color: Color,
-    val textSizeSp: Float = 16f
+    val textSizeSp: Float = 16f,
+    val fontFamily: String = "Default",
+    val bold: Boolean = false,
+    val italic: Boolean = false
 )
 
 data class PageAnnotations(
@@ -108,6 +111,8 @@ data class AnnotatorUiState(
     val backgroundMode: PageBackgroundMode = PageBackgroundMode.WHITE,
     /** Outils masqués par mode (personnalisation de la barre d'outils) */
     val hiddenToolsByMode: Map<ReaderMode, Set<AnnotationTool>> = emptyMap(),
+    /** Annotation texte actuellement sélectionnée (pour édition/déplacement) */
+    val selectedTextAnnotationId: String? = null,
     /** Annotations par onglet : tabId -> pageIndex -> annotations */
     val annotationsByTab: Map<String, Map<Int, PageAnnotations>> = emptyMap()
 ) {
@@ -116,6 +121,9 @@ data class AnnotatorUiState(
 
     fun annotationsFor(tabId: String, pageIndex: Int): PageAnnotations =
         annotationsByTab[tabId]?.get(pageIndex) ?: PageAnnotations()
+
+    fun textAnnotationById(tabId: String, pageIndex: Int, id: String): TextAnnotation? =
+        annotationsFor(tabId, pageIndex).texts.firstOrNull { it.id == id }
 
     /** Outils visibles dans la barre pour le mode donné. */
     fun activeToolsFor(mode: ReaderMode): List<AnnotationTool> {
@@ -226,6 +234,52 @@ class AnnotatorViewModel : ViewModel() {
             val newHidden = if (tool in hidden) hidden - tool else hidden + tool
             state.copy(
                 hiddenToolsByMode = state.hiddenToolsByMode + (mode to newHidden)
+            )
+        }
+    }
+
+    fun selectTextAnnotation(tabId: String, pageIndex: Int, id: String?) {
+        _uiState.update { it.copy(selectedTextAnnotationId = id) }
+    }
+
+    /** Met à jour une annotation texte (position, style, contenu). */
+    fun updateTextAnnotation(
+        tabId: String,
+        pageIndex: Int,
+        id: String,
+        transform: (TextAnnotation) -> TextAnnotation
+    ) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            val newTexts = pageAnns.texts.map { ann ->
+                if (ann.id == id) transform(ann) else ann
+            }
+            val newPageAnns = pageAnns.copy(texts = newTexts)
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    fun deleteTextAnnotation(tabId: String, pageIndex: Int, id: String) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            val newPageAnns = pageAnns.copy(texts = pageAnns.texts.filterNot { it.id == id })
+            state.copy(
+                selectedTextAnnotationId = null,
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
             )
         }
     }

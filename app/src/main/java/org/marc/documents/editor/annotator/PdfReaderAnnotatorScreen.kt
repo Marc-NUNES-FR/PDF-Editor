@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -144,7 +145,7 @@ fun PdfReaderAnnotatorRoute(
                 .background(MaterialTheme.colorScheme.surfaceDim)
         ) {
             val activeTab = state.activeTab
-            // Pill de numéro de page (style Xodo)
+            // Pill de numéro de page avec navigation (style Xodo)
             if (activeTab != null && activeTab.pageCount > 0) {
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -154,11 +155,44 @@ fun PdfReaderAnnotatorRoute(
                         .align(Alignment.TopStart)
                         .padding(16.dp)
                 ) {
-                    Text(
-                        text = "${activeTab.currentPage + 1} / ${activeTab.pageCount}",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                viewModel.jumpToPage((activeTab.currentPage - 1).coerceAtLeast(0))
+                            },
+                            enabled = activeTab.currentPage > 0,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Page précédente",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Text(
+                            text = "${activeTab.currentPage + 1} / ${activeTab.pageCount}",
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        IconButton(
+                            onClick = {
+                                viewModel.jumpToPage(
+                                    (activeTab.currentPage + 1).coerceAtMost(activeTab.pageCount - 1)
+                                )
+                            },
+                            enabled = activeTab.currentPage < activeTab.pageCount - 1,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Page suivante",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
             }
             if (activeTab == null) {
@@ -182,6 +216,7 @@ fun PdfReaderAnnotatorRoute(
                         annotations = pageAnns,
                         currentTool = state.selectedTool,
                         toolStyle = state.toolStyle,
+                        selectedTextId = state.selectedTextAnnotationId,
                         onStrokeComplete = { path ->
                             val isEraser = state.selectedTool == AnnotationTool.ERASER
                             val isHighlighter = state.selectedTool == AnnotationTool.HIGHLIGHTER
@@ -200,6 +235,16 @@ fun PdfReaderAnnotatorRoute(
                         onTextRequest = { offset ->
                             textDialogPosition = offset
                             showTextDialog = true
+                        },
+                        onTextSelected = { id ->
+                            viewModel.selectTextAnnotation(activeTab.id, activeTab.currentPage, id)
+                        },
+                        onTextMoved = { id, newPos ->
+                            viewModel.updateTextAnnotation(
+                                tabId = activeTab.id,
+                                pageIndex = activeTab.currentPage,
+                                id = id
+                            ) { it.copy(position = newPos) }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -238,6 +283,37 @@ fun PdfReaderAnnotatorRoute(
             hiddenTools = state.hiddenToolsByMode[state.mode] ?: emptySet(),
             onToggleTool = { tool -> viewModel.toggleToolForMode(state.mode, tool) },
             onDismiss = { viewModel.setShowCustomizeDialog(false) }
+        )
+    }
+
+    // Dialogue d'édition du texte sélectionné
+    val activeTabForText = state.activeTab
+    val selectedTextAnn = activeTabForText?.let { tab ->
+        state.selectedTextAnnotationId?.let { id ->
+            state.textAnnotationById(tab.id, tab.currentPage, id)
+        }
+    }
+    if (selectedTextAnn != null && activeTabForText != null) {
+        TextStyleEditDialog(
+            annotation = selectedTextAnn,
+            onSave = { updated ->
+                viewModel.updateTextAnnotation(
+                    tabId = activeTabForText.id,
+                    pageIndex = activeTabForText.currentPage,
+                    id = updated.id
+                ) { updated }
+                viewModel.selectTextAnnotation(activeTabForText.id, activeTabForText.currentPage, null)
+            },
+            onDelete = {
+                viewModel.deleteTextAnnotation(
+                    tabId = activeTabForText.id,
+                    pageIndex = activeTabForText.currentPage,
+                    id = selectedTextAnn.id
+                )
+            },
+            onDismiss = {
+                viewModel.selectTextAnnotation(activeTabForText.id, activeTabForText.currentPage, null)
+            }
         )
     }
 }

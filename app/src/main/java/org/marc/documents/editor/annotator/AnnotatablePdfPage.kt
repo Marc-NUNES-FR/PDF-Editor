@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,8 +49,11 @@ fun AnnotatablePdfPage(
     annotations: PageAnnotations,
     currentTool: AnnotationTool,
     toolStyle: ToolStyle,
+    selectedTextId: String? = null,
     onStrokeComplete: (Path) -> Unit,
     onTextRequest: (Offset) -> Unit,
+    onTextSelected: (String?) -> Unit = {},
+    onTextMoved: (String, Offset) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -145,13 +149,45 @@ fun AnnotatablePdfPage(
                 contentScale = ContentScale.FillBounds
             )
 
-            // Annotations texte existantes
+            // Annotations texte existantes : sélectionnables et déplaçables
             annotations.texts.forEach { textAnn ->
+                val isSelected = textAnn.id == selectedTextId
                 Text(
                     text = textAnn.text,
                     color = textAnn.color,
                     fontSize = textAnn.textSizeSp.sp,
-                    modifier = Modifier.offset { intOffset(textAnn.position.x, textAnn.position.y) }
+                    fontFamily = when (textAnn.fontFamily) {
+                        "Serif" -> androidx.compose.ui.text.font.FontFamily.Serif
+                        "Monospace" -> androidx.compose.ui.text.font.FontFamily.Monospace
+                        else -> androidx.compose.ui.text.font.FontFamily.Default
+                    },
+                    fontWeight = if (textAnn.bold) androidx.compose.ui.text.font.FontWeight.Bold
+                    else androidx.compose.ui.text.font.FontWeight.Normal,
+                    fontStyle = if (textAnn.italic) androidx.compose.ui.text.font.FontStyle.Italic
+                    else androidx.compose.ui.text.font.FontStyle.Normal,
+                    modifier = Modifier
+                        .offset { intOffset(textAnn.position.x, textAnn.position.y) }
+                        .then(
+                            if (isSelected) Modifier
+                                .background(Color(0x220030AC))
+                                .pointerInput(textAnn.id) {
+                                    var startPos = textAnn.position
+                                    var totalDrag = Offset.Zero
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            startPos = textAnn.position
+                                            totalDrag = Offset.Zero
+                                        },
+                                        onDrag = { _, dragAmount ->
+                                            totalDrag += dragAmount
+                                            onTextMoved(textAnn.id, startPos + totalDrag)
+                                        },
+                                        onDragEnd = {},
+                                        onDragCancel = {}
+                                    )
+                                }
+                            else Modifier.clickable { onTextSelected(textAnn.id) }
+                        )
                 )
             }
 
