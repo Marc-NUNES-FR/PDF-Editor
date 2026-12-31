@@ -164,22 +164,24 @@ class AnnotatorViewModel : ViewModel() {
             return
         }
 
-        val name = resolveDisplayName(context, uri)
-        val pageCount = countPdfPages(context, uri)
-        val newTab = DocumentTab(
-            uri = uri,
-            displayName = name,
-            currentPage = 0,
-            pageCount = pageCount
-        )
-
-        _uiState.update { state ->
-            state.copy(
-                tabs = state.tabs + newTab,
-                activeTabId = newTab.id
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = resolveDisplayName(context, uri)
+            val pageCount = countPdfPages(context, uri)
+            val newTab = DocumentTab(
+                uri = uri,
+                displayName = name,
+                currentPage = 0,
+                pageCount = pageCount
             )
+
+            _uiState.update { state ->
+                state.copy(
+                    tabs = state.tabs + newTab,
+                    activeTabId = newTab.id
+                )
+            }
+            extractPdfText(context, newTab.id, uri)
         }
-        extractPdfText(context, newTab.id, uri)
     }
 
     /** Extrait le texte du PDF en arrière-plan pour les marquages de texte. */

@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,13 @@ fun AnnotatablePdfPage(
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    // Recycler l'ancien bitmap quand il change ou à la destruction
+    DisposableEffect(bitmap) {
+        onDispose {
+            bitmap?.recycle()
+        }
+    }
+
     var currentPath by remember { mutableStateOf<Path?>(null) }
 
     // Fond de la PAGE uniquement (pas de tout l'écran)
@@ -96,38 +104,49 @@ fun AnnotatablePdfPage(
     LaunchedEffect(uri, pageIndex) {
         bitmap = null
         error = null
-        var pfd: ParcelFileDescriptor? = null
-        try {
-            pfd = context.contentResolver.openFileDescriptor(uri, "r")
-            if (pfd == null) {
-                error = "Impossible d'ouvrir le fichier"
-                return@LaunchedEffect
-            }
-            val renderer = PdfRenderer(pfd)
+        withContext(Dispatchers.IO) {
+            var pfd: ParcelFileDescriptor? = null
             try {
-                if (renderer.pageCount == 0) {
-                    error = "PDF vide"
-                    return@LaunchedEffect
+                pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                if (pfd == null) {
+                    error = "Impossible d'ouvrir le fichier"
+                    return@withContext
                 }
-                val safeIndex = pageIndex.coerceIn(0, renderer.pageCount - 1)
-                val page = renderer.openPage(safeIndex)
+                val renderer = PdfRenderer(pfd)
                 try {
-                    val bmp = withContext(Dispatchers.Default) {
-                        Bitmap.createBitmap(page.width, page.height, Bitmap.Config.ARGB_8888).also { b ->
-                            page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        }
+                    if (renderer.pageCount == 0) {
+                        error = "PDF vide"
+                        return@withContext
                     }
-                    bitmap = bmp
+                    val safeIndex = pageIndex.coerceIn(0, renderer.pageCount - 1)
+                    val page = renderer.openPage(safeIndex)
+                    try {
+                        // Limiter la taille du bitmap pour éviter OutOfMemoryError
+                        val maxDimension = 2048
+                        val scale = minOf(
+                            1f,
+                            maxDimension.toFloat() / page.width,
+                            maxDimension.toFloat() / page.height
+                        )
+                        val renderWidth = (page.width * scale).toInt().coerceAtLeast(1)
+                        val renderHeight = (page.height * scale).toInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(renderWidth, renderHeight, Bitmap.Config.ARGB_8888)
+                        val matrix = android.graphics.Matrix().apply { postScale(scale, scale) }
+                        page.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap = bmp
+                    } finally {
+                        page.close()
+                    }
                 } finally {
-                    page.close()
+                    renderer.close()
                 }
+            } catch (e: Exception) {
+                error = e.message ?: "Erreur inconnue"
+            } catch (e: OutOfMemoryError) {
+                error = "Mémoire insuffisante pour afficher cette page"
             } finally {
-                renderer.close()
+                try { pfd?.close() } catch (_: IOException) {}
             }
-        } catch (e: Exception) {
-            error = e.message ?: "Erreur inconnue"
-        } finally {
-            try { pfd?.close() } catch (_: IOException) {}
         }
     }
 
