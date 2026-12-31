@@ -288,9 +288,6 @@ fun PdfReaderAnnotatorRoute(
                                 id = id
                             ) { it.copy(position = newPos) }
                         },
-                        onEditText = { id ->
-                            viewModel.selectTextAnnotation(activeTab.id, activeTab.currentPage, id)
-                        },
                         onEditContent = { id ->
                             editingContentTextId = id
                         },
@@ -300,9 +297,6 @@ fun PdfReaderAnnotatorRoute(
                         },
                         onDuplicateText = { id ->
                             viewModel.duplicateTextAnnotation(activeTab.id, activeTab.currentPage, id)
-                        },
-                        onRotateText = { id ->
-                            viewModel.rotateTextAnnotation(activeTab.id, activeTab.currentPage, id)
                         },
                         onDeleteText = { id ->
                             viewModel.deleteTextAnnotation(activeTab.id, activeTab.currentPage, id)
@@ -320,13 +314,6 @@ fun PdfReaderAnnotatorRoute(
                                 pageIndex = activeTab.currentPage,
                                 id = id
                             ) { it.copy(rotationDegrees = degrees) }
-                        },
-                        onTextStyleUpdate = { id, updated ->
-                            viewModel.updateTextAnnotation(
-                                tabId = activeTab.id,
-                                pageIndex = activeTab.currentPage,
-                                id = id
-                            ) { updated }
                         },
                         onLassoComplete = { points ->
                             viewModel.addLasso(
@@ -824,35 +811,6 @@ fun ToolStylePopover(
             )
         }
     }
-}
-
-@Composable
-fun TextInputDialog(
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Ajouter du texte") },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                placeholder = { Text("Entrez votre texte") },
-                singleLine = false,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { if (text.isNotBlank()) onSave(text.trim()) }) {
-                Text("AJOUTER")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("ANNULER") }
-        }
-    )
 }
 
 @Composable

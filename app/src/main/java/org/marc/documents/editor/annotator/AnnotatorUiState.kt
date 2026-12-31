@@ -396,13 +396,6 @@ class AnnotatorViewModel : ViewModel() {
         }
     }
 
-    /** Fait tourner l'annotation texte de 90°. */
-    fun rotateTextAnnotation(tabId: String, pageIndex: Int, id: String) {
-        updateTextAnnotation(tabId, pageIndex, id) { ann ->
-            ann.copy(rotationDegrees = (ann.rotationDegrees + 90f) % 360f)
-        }
-    }
-
     fun addStroke(tabId: String, stroke: StrokeAnnotation) {
         _uiState.update { state ->
             val pageAnns = state.annotationsFor(tabId, stroke.pageIndex)
