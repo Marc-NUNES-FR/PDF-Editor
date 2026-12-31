@@ -43,6 +43,7 @@ fun PdfReaderAnnotatorRoute(
 
     var showTextDialog by remember { mutableStateOf(false) }
     var textDialogPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var showModeMenu by remember { mutableStateOf(false) }
 
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -56,7 +57,32 @@ fun PdfReaderAnnotatorRoute(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(state.mode.label) },
+                    title = {
+                        Box {
+                            TextButton(onClick = { showModeMenu = true }) {
+                                Text(state.mode.label)
+                                Icon(
+                                    imageVector = Icons.Outlined.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showModeMenu,
+                                onDismissRequest = { showModeMenu = false }
+                            ) {
+                                ReaderMode.entries.forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = { Text(mode.label) },
+                                        onClick = {
+                                            viewModel.setMode(mode)
+                                            showModeMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    },
                     navigationIcon = {
                         IconButton(onClick = onBackToFiles) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Retour")
@@ -116,6 +142,23 @@ fun PdfReaderAnnotatorRoute(
                 .background(MaterialTheme.colorScheme.surfaceDim)
         ) {
             val activeTab = state.activeTab
+            // Pill de numéro de page (style Xodo)
+            if (activeTab != null && activeTab.pageCount > 0) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = "${activeTab.currentPage + 1} / ${activeTab.pageCount}",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
             if (activeTab == null) {
                 Column(
                     modifier = Modifier.align(Alignment.Center),
