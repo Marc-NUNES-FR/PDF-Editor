@@ -314,6 +314,13 @@ fun PdfReaderAnnotatorRoute(
                                 id = id
                             ) { it.copy(textSizeSp = newSizeSp) }
                         },
+                        onTextRotateTo = { id, degrees ->
+                            viewModel.updateTextAnnotation(
+                                tabId = activeTab.id,
+                                pageIndex = activeTab.currentPage,
+                                id = id
+                            ) { it.copy(rotationDegrees = degrees) }
+                        },
                         onTextStyleUpdate = { id, updated ->
                             viewModel.updateTextAnnotation(
                                 tabId = activeTab.id,

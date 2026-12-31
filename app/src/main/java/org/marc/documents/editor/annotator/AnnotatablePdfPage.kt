@@ -121,6 +121,7 @@ fun AnnotatablePdfPage(
     onRotateText: (String) -> Unit = {},
     onDeleteText: (String) -> Unit = {},
     onTextResize: (String, Float) -> Unit = { _, _ -> },
+    onTextRotateTo: (String, Float) -> Unit = { _, _ -> },
     onTextStyleUpdate: (String, TextAnnotation) -> Unit = { _, _ -> },
     onLassoComplete: (List<Offset>) -> Unit = {},
     selectedLassoId: String? = null,
@@ -285,6 +286,20 @@ fun AnnotatablePdfPage(
                 contentScale = ContentScale.FillBounds
             )
 
+            // Zone de désélection — en dessous de tout, reçoit les taps sur du vide
+            if (interactionsEnabled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                onTextSelected(null)
+                                onLassoSelected(null)
+                            }
+                        }
+                )
+            }
+
             // Zone de tap pour créer un nouveau texte/note — EN DESSOUS des textes
             // existants pour qu'ils puissent être cliqués en priorité.
             if (tapEnabled) {
@@ -438,27 +453,41 @@ fun AnnotatablePdfPage(
                         }
                     }
 
-                    // Bouton de rotation en dessous du texte
+                    // Poignée de rotation — drag pour tourner en live autour du centre
+                    val rotateCx = textAnn.position.x + textWidth / 2f
+                    val rotateCy = textAnn.position.y + textHeight / 2f
+                    val rotateHandleDist = with(density) { 32.dp.toPx() }
+                    val rotateHandlePos = Offset(rotateCx, textAnn.position.y + textHeight + rotateHandleDist)
                     Box(
                         modifier = Modifier
-                            .offset {
-                                intOffset(
-                                    textAnn.position.x + textWidth / 2 - 16.dp.toPx(),
-                                    textAnn.position.y + textHeight + 8.dp.toPx()
-                                )
-                            }
+                            .offset { intOffset(rotateHandlePos.x - 16.dp.toPx(), rotateHandlePos.y - 16.dp.toPx()) }
                             .size(32.dp)
                             .clip(RoundedCornerShape(50))
                             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50))
-                            .clickable { onRotateText(textAnn.id) },
+                            .border(1.dp, Color(0xFF2563EB), RoundedCornerShape(50))
+                            .pointerInput(textAnn.id) {
+                                val center = Offset(rotateCx, rotateCy)
+                                detectDragGestures(
+                                    onDragStart = {},
+                                    onDrag = { change, _ ->
+                                        val angleRad = kotlin.math.atan2(
+                                            change.position.y - center.y,
+                                            change.position.x - center.x
+                                        )
+                                        val angleDeg = Math.toDegrees(angleRad.toDouble()).toFloat() + 90f
+                                        onTextRotateTo(textAnn.id, angleDeg)
+                                    },
+                                    onDragEnd = {},
+                                    onDragCancel = {}
+                                )
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.RotateRight,
-                            contentDescription = "Pivoter",
+                            contentDescription = "Tourner",
                             modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurface
+                            tint = Color(0xFF2563EB)
                         )
                     }
 
@@ -531,11 +560,22 @@ fun AnnotatablePdfPage(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(currentTool) {
+                            var totalDragDist = 0f
                             detectDragGestures(
-                                onDragStart = { offset -> currentPoints = listOf(offset) },
-                                onDrag = { change, _ -> currentPoints = currentPoints + change.position },
+                                onDragStart = { offset ->
+                                    currentPoints = listOf(offset)
+                                    totalDragDist = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    currentPoints = currentPoints + change.position
+                                    totalDragDist += kotlin.math.hypot(dragAmount.x, dragAmount.y)
+                                },
                                 onDragEnd = {
-                                    if (currentPoints.size >= 2) {
+                                    // Drag négligeable = tap → désélectionner texte/lasso
+                                    if (totalDragDist < 10f) {
+                                        onTextSelected(null)
+                                        onLassoSelected(null)
+                                    } else if (currentPoints.size >= 2) {
                                         when (currentTool) {
                                             AnnotationTool.SELECT_RECT -> {
                                                 // Rectangle à partir du point de départ et du point final
