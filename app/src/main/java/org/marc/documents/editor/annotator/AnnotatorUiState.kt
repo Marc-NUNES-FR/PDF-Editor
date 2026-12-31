@@ -4,9 +4,9 @@ import android.content.Context
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,16 +24,21 @@ enum class ReaderMode(val label: String) {
 }
 
 enum class AnnotationTool(val label: String, val icon: ImageVector) {
-    PEN("Stylet intelligent", Icons.Outlined.Edit),
-    MAGIC_DRAW("Dessin automatique", Icons.Outlined.AutoFixHigh),
-    NOTE("Note", Icons.Outlined.ChatBubbleOutline),
-    CALLOUT("Annotation", Icons.Outlined.RateReview),
-    SQUIGGLY("Soulignement ondulé", Icons.Outlined.FormatUnderlined),
-    STRIKE("Barré", Icons.Outlined.StrikethroughS),
-    HIGHLIGHTER("Surligneur", Icons.Outlined.BorderColor),
-    ERASER("Gomme", Icons.Outlined.CleaningServices),
-    LASSO("Sélection lasso", Icons.Outlined.Gesture),
-    TEXT("Texte", Icons.Outlined.TextFields)
+    PEN("Stylet intelligent", androidx.compose.material.icons.Icons.Outlined.Edit),
+    MAGIC_DRAW("Dessin automatique", androidx.compose.material.icons.Icons.Outlined.AutoFixHigh),
+    NOTE("Note", androidx.compose.material.icons.Icons.Outlined.ChatBubbleOutline),
+    CALLOUT("Annotation", androidx.compose.material.icons.Icons.Outlined.RateReview),
+    SQUIGGLY("Soulignement ondulé", androidx.compose.material.icons.Icons.Outlined.FormatUnderlined),
+    STRIKE("Barré", androidx.compose.material.icons.Icons.Outlined.StrikethroughS),
+    HIGHLIGHTER("Surligneur", androidx.compose.material.icons.Icons.Outlined.BorderColor),
+    ERASER("Gomme", androidx.compose.material.icons.Icons.Outlined.CleaningServices),
+    LASSO("Sélection lasso", androidx.compose.material.icons.Icons.Outlined.Gesture),
+    TEXT("Texte", androidx.compose.material.icons.Icons.Outlined.TextFields)
+}
+
+enum class PageBackgroundMode(val label: String) {
+    WHITE("Blanc"),
+    SEPIA("Sépia")
 }
 
 data class ToolStyle(
@@ -50,6 +55,32 @@ data class DocumentTab(
     val pageCount: Int = 0
 )
 
+/** Une annotation dessinée à main levée sur une page. */
+data class StrokeAnnotation(
+    val id: String = UUID.randomUUID().toString(),
+    val pageIndex: Int,
+    val path: Path,
+    val color: Color,
+    val strokeWidth: Float,
+    val isHighlighter: Boolean = false,
+    val isEraser: Boolean = false
+)
+
+/** Une annotation texte placée sur une page. */
+data class TextAnnotation(
+    val id: String = UUID.randomUUID().toString(),
+    val pageIndex: Int,
+    val text: String,
+    val position: Offset,
+    val color: Color,
+    val textSizeSp: Float = 16f
+)
+
+data class PageAnnotations(
+    val strokes: List<StrokeAnnotation> = emptyList(),
+    val texts: List<TextAnnotation> = emptyList()
+)
+
 data class AnnotatorUiState(
     val mode: ReaderMode = ReaderMode.ANNOTATE,
     val selectedTool: AnnotationTool = AnnotationTool.HIGHLIGHTER,
@@ -57,10 +88,16 @@ data class AnnotatorUiState(
     val showStylePopover: Boolean = false,
     val tabs: List<DocumentTab> = emptyList(),
     val activeTabId: String? = null,
-    val showCustomizeDialog: Boolean = false
+    val showCustomizeDialog: Boolean = false,
+    val backgroundMode: PageBackgroundMode = PageBackgroundMode.WHITE,
+    /** Annotations par onglet : tabId -> pageIndex -> annotations */
+    val annotationsByTab: Map<String, Map<Int, PageAnnotations>> = emptyMap()
 ) {
     val activeTab: DocumentTab?
         get() = tabs.firstOrNull { it.id == activeTabId }
+
+    fun annotationsFor(tabId: String, pageIndex: Int): PageAnnotations =
+        annotationsByTab[tabId]?.get(pageIndex) ?: PageAnnotations()
 }
 
 class AnnotatorViewModel : ViewModel() {
@@ -104,7 +141,11 @@ class AnnotatorViewModel : ViewModel() {
             } else {
                 state.activeTabId
             }
-            state.copy(tabs = remaining, activeTabId = nextActive)
+            state.copy(
+                tabs = remaining,
+                activeTabId = nextActive,
+                annotationsByTab = state.annotationsByTab - tabId
+            )
         }
     }
 
@@ -142,6 +183,77 @@ class AnnotatorViewModel : ViewModel() {
                     opacity = opacity ?: state.toolStyle.opacity,
                     strokeWidthDp = strokeWidthDp ?: state.toolStyle.strokeWidthDp
                 )
+            )
+        }
+    }
+
+    fun setBackgroundMode(mode: PageBackgroundMode) {
+        _uiState.update { it.copy(backgroundMode = mode) }
+    }
+
+    fun addStroke(tabId: String, stroke: StrokeAnnotation) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, stroke.pageIndex)
+            val newPageAnns = pageAnns.copy(strokes = pageAnns.strokes + stroke)
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[stroke.pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    fun addText(tabId: String, annotation: TextAnnotation) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, annotation.pageIndex)
+            val newPageAnns = pageAnns.copy(texts = pageAnns.texts + annotation)
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[annotation.pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    fun undoLastStroke(tabId: String, pageIndex: Int) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            if (pageAnns.strokes.isEmpty() && pageAnns.texts.isEmpty()) return@update state
+            val newPageAnns = if (pageAnns.strokes.isNotEmpty()) {
+                pageAnns.copy(strokes = pageAnns.strokes.dropLast(1))
+            } else {
+                pageAnns.copy(texts = pageAnns.texts.dropLast(1))
+            }
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    fun clearPageAnnotations(tabId: String, pageIndex: Int) {
+        _uiState.update { state ->
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap.remove(pageIndex)
+                        put(tabId, tabMap)
+                    }
             )
         }
     }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -15,6 +17,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,7 +38,11 @@ fun PdfReaderAnnotatorRoute(
     onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
     val state by viewModel.uiState.collectAsState()
+
+    var showTextDialog by remember { mutableStateOf(false) }
+    var textDialogPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
 
     val openPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -75,6 +84,28 @@ fun PdfReaderAnnotatorRoute(
                     onTabClosed = viewModel::closeTab,
                     onAddTabClick = { openPdfLauncher.launch(arrayOf("application/pdf")) }
                 )
+                // Barre d'outils d'annotation
+                if (state.mode == ReaderMode.ANNOTATE || state.mode == ReaderMode.DRAW) {
+                    AnnotationToolbar(
+                        selectedTool = state.selectedTool,
+                        toolStyle = state.toolStyle,
+                        backgroundMode = state.backgroundMode,
+                        onToolSelected = viewModel::selectTool,
+                        onColorSelected = { viewModel.updateStyle(color = it) },
+                        onStrokeWidthChanged = { viewModel.updateStyle(strokeWidthDp = it) },
+                        onBackgroundModeChanged = viewModel::setBackgroundMode,
+                        onUndo = {
+                            state.activeTabId?.let { tabId ->
+                                viewModel.undoLastStroke(tabId, state.activeTab?.currentPage ?: 0)
+                            }
+                        },
+                        onClearPage = {
+                            state.activeTabId?.let { tabId ->
+                                viewModel.clearPageAnnotations(tabId, state.activeTab?.currentPage ?: 0)
+                            }
+                        }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -82,12 +113,11 @@ fun PdfReaderAnnotatorRoute(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.surfaceDim),
-            contentAlignment = Alignment.Center
         ) {
             val activeTab = state.activeTab
             if (activeTab == null) {
                 Column(
+                    modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -98,26 +128,62 @@ fun PdfReaderAnnotatorRoute(
                 }
             } else {
                 activeTab.uri?.let { uri ->
-                    PdfPageViewer(
+                    val pageAnns = state.annotationsFor(activeTab.id, activeTab.currentPage)
+                    AnnotatablePdfPage(
                         uri = uri,
                         pageIndex = activeTab.currentPage,
-                        modifier = Modifier.fillMaxSize().padding(16.dp)
+                        backgroundMode = state.backgroundMode,
+                        annotations = pageAnns,
+                        currentTool = state.selectedTool,
+                        toolStyle = state.toolStyle,
+                        onStrokeComplete = { path ->
+                            val isEraser = state.selectedTool == AnnotationTool.ERASER
+                            val isHighlighter = state.selectedTool == AnnotationTool.HIGHLIGHTER
+                            viewModel.addStroke(
+                                tabId = activeTab.id,
+                                stroke = StrokeAnnotation(
+                                    pageIndex = activeTab.currentPage,
+                                    path = path,
+                                    color = state.toolStyle.color,
+                                    strokeWidth = with(density) { state.toolStyle.strokeWidthDp.toPx() },
+                                    isHighlighter = isHighlighter,
+                                    isEraser = isEraser
+                                )
+                            )
+                        },
+                        onTextRequest = { offset ->
+                            textDialogPosition = offset
+                            showTextDialog = true
+                        },
+                        modifier = Modifier.fillMaxSize()
                     )
                 } ?: Text("${activeTab.displayName} — Page ${activeTab.currentPage + 1} / ${activeTab.pageCount}")
             }
-
-            if (state.showStylePopover) {
-                ToolStylePopover(
-                    style = state.toolStyle,
-                    onColorSelected = { viewModel.updateStyle(color = it) },
-                    onOpacityChanged = { viewModel.updateStyle(opacity = it) },
-                    onStrokeWidthChanged = { viewModel.updateStyle(strokeWidthDp = it) },
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp)
-                )
-            }
         }
+    }
+
+    if (showTextDialog && state.activeTabId != null && textDialogPosition != null) {
+        TextInputDialog(
+            onSave = { text ->
+                state.activeTabId?.let { tabId ->
+                    viewModel.addText(
+                        tabId = tabId,
+                        annotation = TextAnnotation(
+                            pageIndex = state.activeTab?.currentPage ?: 0,
+                            text = text,
+                            position = textDialogPosition!!,
+                            color = state.toolStyle.color
+                        )
+                    )
+                }
+                showTextDialog = false
+                textDialogPosition = null
+            },
+            onDismiss = {
+                showTextDialog = false
+                textDialogPosition = null
+            }
+        )
     }
 }
 
@@ -185,6 +251,149 @@ fun DocumentTabBar(
             Text("Ajouter un onglet")
             Spacer(Modifier.width(4.dp))
             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+fun AnnotationToolbar(
+    selectedTool: AnnotationTool,
+    toolStyle: ToolStyle,
+    backgroundMode: PageBackgroundMode,
+    onToolSelected: (AnnotationTool) -> Unit,
+    onColorSelected: (Color) -> Unit,
+    onStrokeWidthChanged: (Float) -> Unit,
+    onBackgroundModeChanged: (PageBackgroundMode) -> Unit,
+    onUndo: () -> Unit,
+    onClearPage: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = listOf(
+        Color(0xFF111827),
+        Color(0xFF2563EB),
+        Color(0xFFDC2626),
+        Color(0xFFEAB308),
+        Color(0xFF16A34A),
+        Color(0xFF9333EA)
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+    ) {
+        // Rangée d'outils
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items(AnnotationTool.entries) { tool ->
+                val isSelected = tool == selectedTool
+                IconButton(
+                    onClick = { onToolSelected(tool) },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                            else Color.Transparent,
+                            RoundedCornerShape(8.dp)
+                        )
+                ) {
+                    Icon(
+                        imageVector = tool.icon,
+                        contentDescription = tool.label,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            item {
+                HorizontalDivider(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .align(Alignment.CenterVertically),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+            }
+            item {
+                IconButton(onClick = onUndo) {
+                    Icon(Icons.Outlined.Undo, contentDescription = "Annuler")
+                }
+            }
+            item {
+                IconButton(onClick = onClearPage) {
+                    Icon(Icons.Outlined.DeleteSweep, contentDescription = "Effacer la page")
+                }
+            }
+        }
+
+        // Rangée couleur + épaisseur + fond
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            palette.forEach { color ->
+                val selected = color == toolStyle.color
+                Surface(
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        width = 2.dp,
+                        color = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clickable { onColorSelected(color) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(3.dp)
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(color)
+                    )
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            // Sélecteur de fond
+            FilterChip(
+                selected = backgroundMode == PageBackgroundMode.SEPIA,
+                onClick = {
+                    onBackgroundModeChanged(
+                        if (backgroundMode == PageBackgroundMode.SEPIA) PageBackgroundMode.WHITE
+                        else PageBackgroundMode.SEPIA
+                    )
+                },
+                label = { Text(if (backgroundMode == PageBackgroundMode.SEPIA) "Sépia" else "Blanc") },
+                modifier = Modifier.height(32.dp)
+            )
+        }
+
+        // Slider épaisseur
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Épaisseur : ${toolStyle.strokeWidthDp.toInt()} dp",
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.width(120.dp)
+            )
+            Slider(
+                value = toolStyle.strokeWidthDp,
+                onValueChange = onStrokeWidthChanged,
+                valueRange = 1f..24f,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -263,4 +472,40 @@ fun ToolStylePopover(
             )
         }
     }
+}
+
+@Composable
+fun TextInputDialog(
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ajouter du texte") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text("Entrez votre texte") },
+                singleLine = false,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { if (text.isNotBlank()) onSave(text.trim()) }) {
+                Text("AJOUTER")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("ANNULER") }
+        }
+    )
+}
+
+private fun androidx.compose.ui.graphics.Color.toArgbCompat(): Int {
+    return (alpha * 255).toInt() shl 24 and 0xFF000000.toInt() or
+            ((red * 255).toInt() shl 16 and 0x00FF0000) or
+            ((green * 255).toInt() shl 8 and 0x0000FF00) or
+            ((blue * 255).toInt() and 0x000000FF)
 }
