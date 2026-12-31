@@ -30,14 +30,15 @@ fun FileManagerScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
 
+    val context = androidx.compose.ui.platform.LocalContext.current
     val pdfPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         uri?.let {
             viewModel.importPdf(
                 uri = it,
-                displayName = it.lastPathSegment ?: "Document.pdf",
-                sizeBytes = 0L
+                displayName = resolveDisplayName(context, it),
+                sizeBytes = resolveSizeBytes(context, it)
             )
         }
     }
@@ -91,7 +92,7 @@ fun FileManagerScreen(
                             )
                         }
                         Button(
-                            onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
+                            onClick = { pdfPickerLauncher.launch(supportedMimeTypes) },
                             modifier = Modifier.padding(end = 12.dp)
                         ) {
                             Icon(Icons.Outlined.Add, contentDescription = null)
@@ -119,7 +120,7 @@ fun FileManagerScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Text("Aucun fichier", style = MaterialTheme.typography.headlineSmall)
-                        Button(onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) }) {
+                        Button(onClick = { pdfPickerLauncher.launch(supportedMimeTypes) }) {
                             Text("Importer un PDF")
                         }
                     }
@@ -179,7 +180,17 @@ private fun FileRowCard(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(
-            imageVector = if (item.isFolder) Icons.Outlined.Folder else Icons.Outlined.PictureAsPdf,
+            imageVector = if (item.isFolder) Icons.Outlined.Folder
+            else when (resolveFileKind(item.name, null)) {
+                FileKind.PDF -> Icons.Outlined.PictureAsPdf
+                FileKind.IMAGE -> Icons.Outlined.Image
+                FileKind.TEXT -> Icons.Outlined.Description
+                FileKind.WORD -> Icons.Outlined.Description
+                FileKind.EXCEL -> Icons.Outlined.TableChart
+                FileKind.POWERPOINT -> Icons.Outlined.Slideshow
+                FileKind.ARCHIVE -> Icons.Outlined.Archive
+                FileKind.OTHER -> Icons.Outlined.InsertDriveFile
+            },
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary
         )
