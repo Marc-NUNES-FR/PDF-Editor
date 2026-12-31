@@ -6,31 +6,44 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+
+/** Raccourci d'outil affiché en haut de l'écran Fichiers (style Xodo). */
+data class ToolShortcut(
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val onClick: () -> Unit
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileManagerScreen(
     viewModel: FileManagerViewModel,
-    onOpenDocument: (ManagedDocumentItem) -> Unit
+    onOpenDocument: (ManagedDocumentItem) -> Unit,
+    onOpenToolbox: () -> Unit = {},
+    onOpenScanner: () -> Unit = {},
+    onOpenSign: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsState()
-
     val context = androidx.compose.ui.platform.LocalContext.current
+
     val pdfPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -45,7 +58,6 @@ fun FileManagerScreen(
                 ).show()
                 return@let
             }
-            // Prendre la permission persistable pour rouvrir le fichier après redémarrage
             try {
                 context.contentResolver.takePersistableUriPermission(
                     it,
@@ -60,119 +72,140 @@ fun FileManagerScreen(
         }
     }
 
-    Row(modifier = Modifier.fillMaxSize()) {
-        NavigationRail(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.width(220.dp).fillMaxHeight()
-        ) {
-            Spacer(Modifier.height(12.dp))
-            FileSourceFilter.entries.forEach { filter ->
-                NavigationRailItem(
-                    selected = state.sourceFilter == filter,
-                    onClick = { viewModel.setSourceFilter(filter) },
-                    icon = {
-                        val icon = when (filter) {
-                            FileSourceFilter.ALL -> Icons.Outlined.Folder
-                            FileSourceFilter.RECENT -> Icons.Outlined.Schedule
-                            FileSourceFilter.FAVORITES -> Icons.Outlined.StarOutline
-                            FileSourceFilter.FOLDERS -> Icons.Outlined.FolderOpen
+    val shortcuts = listOf(
+        ToolShortcut("Afficher &\nAnnoter", Icons.Outlined.Edit) {
+            pdfPickerLauncher.launch(supportedMimeTypes)
+        },
+        ToolShortcut("Signer un\nPDF", Icons.Outlined.Draw) { onOpenSign() },
+        ToolShortcut("Convertir\nen PDF", Icons.Outlined.SwapHoriz) { onOpenToolbox() },
+        ToolShortcut("Fusionner\nles pages", Icons.Outlined.CallMerge) { onOpenToolbox() },
+        ToolShortcut("Compresser\nPDF", Icons.Outlined.Compress) { onOpenToolbox() },
+        ToolShortcut("Rogner le\nPDF", Icons.Outlined.Crop) { onOpenToolbox() },
+        ToolShortcut("Importer", Icons.Outlined.Add) {
+            pdfPickerLauncher.launch(supportedMimeTypes)
+        }
+    )
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = { Text("Fichiers", style = MaterialTheme.typography.headlineMedium) },
+                    actions = {
+                        IconButton(onClick = { pdfPickerLauncher.launch(supportedMimeTypes) }) {
+                            Icon(Icons.Outlined.Search, contentDescription = "Rechercher")
                         }
-                        Icon(icon, contentDescription = filter.label)
-                    },
-                    label = { Text(filter.label) }
+                        IconButton(onClick = { /* Settings */ }) {
+                            Icon(Icons.Outlined.Settings, contentDescription = "Paramètres")
+                        }
+                    }
+                )
+                // Bandeau promo
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Importe tes documents pour les annoter",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth(),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+                // Raccourcis d'outils
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(shortcuts) { shortcut ->
+                        ShortcutCard(shortcut)
+                    }
+                }
+                // Onglets de filtre
+                ScrollableTabRow(
+                    selectedTabIndex = FileSourceFilter.entries.indexOf(state.sourceFilter),
+                    edgePadding = 0.dp,
+                    divider = {}
+                ) {
+                    FileSourceFilter.entries.forEach { filter ->
+                        Tab(
+                            selected = state.sourceFilter == filter,
+                            onClick = { viewModel.setSourceFilter(filter) },
+                            text = { Text(filter.label) }
+                        )
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = true,
+                    onClick = { },
+                    icon = { Icon(Icons.Outlined.Description, contentDescription = "Fichiers") },
+                    label = { Text("Fichiers") }
+                )
+                NavigationBarItem(
+                    selected = false,
+                    onClick = onOpenToolbox,
+                    icon = { Icon(Icons.Outlined.Build, contentDescription = "Boîte à outils") },
+                    label = { Text("Boîte à outils") }
+                )
+                NavigationBarItem(
+                    selected = false,
+                    onClick = onOpenSign,
+                    icon = { Icon(Icons.Outlined.Draw, contentDescription = "Signer") },
+                    label = { Text("Signer") }
+                )
+                NavigationBarItem(
+                    selected = false,
+                    onClick = onOpenScanner,
+                    icon = { Icon(Icons.Outlined.DocumentScanner, contentDescription = "Scanner") },
+                    label = { Text("Scanner") }
                 )
             }
         }
-
-        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-        Scaffold(
-            modifier = Modifier.weight(1f),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-            topBar = {
-                TopAppBar(
-                    title = { Text(state.sourceFilter.label) },
-                    actions = {
-                        OutlinedTextField(
-                            value = state.searchQuery,
-                            onValueChange = viewModel::updateSearch,
-                            placeholder = { Text("Rechercher...") },
-                            singleLine = true,
-                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                            modifier = Modifier.width(260.dp).padding(end = 8.dp)
-                        )
-                        IconButton(onClick = viewModel::toggleGridView) {
-                            Icon(
-                                imageVector = if (state.isGridView) Icons.Outlined.ViewList
-                                else Icons.Outlined.GridView,
-                                contentDescription = "Changer d'affichage"
-                            )
-                        }
-                        Button(
-                            onClick = { pdfPickerLauncher.launch(supportedMimeTypes) },
-                            modifier = Modifier.padding(end = 12.dp)
-                        ) {
-                            Icon(Icons.Outlined.Add, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Importer")
-                        }
+    ) { innerPadding ->
+        val items = state.visibleItems
+        if (items.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        Icons.Outlined.FolderOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(48.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text("Aucun fichier", style = MaterialTheme.typography.headlineSmall)
+                    Button(onClick = { pdfPickerLauncher.launch(supportedMimeTypes) }) {
+                        Text("Importer un document")
                     }
-                )
+                }
             }
-        ) { innerPadding ->
-            val items = state.visibleItems
-            if (items.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(innerPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.FolderOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(48.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text("Aucun fichier", style = MaterialTheme.typography.headlineSmall)
-                        Button(onClick = { pdfPickerLauncher.launch(supportedMimeTypes) }) {
-                            Text("Importer un PDF")
-                        }
-                    }
-                }
-            } else if (state.isGridView) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 220.dp),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize().padding(innerPadding)
-                ) {
-                    items(items, key = { it.id }) { item ->
-                        FileRowCard(
-                            item = item,
-                            onClick = { onOpenDocument(item) },
-                            onToggleFavorite = { viewModel.toggleFavorite(item.id) },
-                            onDelete = { viewModel.removeItem(item.id) }
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxSize().padding(innerPadding)
-                ) {
-                    items(items, key = { it.id }) { item ->
-                        FileRowCard(
-                            item = item,
-                            onClick = { onOpenDocument(item) },
-                            onToggleFavorite = { viewModel.toggleFavorite(item.id) },
-                            onDelete = { viewModel.removeItem(item.id) }
-                        )
-                    }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 160.dp),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize().padding(innerPadding)
+            ) {
+                items(items, key = { it.id }) { item ->
+                    FileGridCard(
+                        item = item,
+                        onClick = { onOpenDocument(item) },
+                        onToggleFavorite = { viewModel.toggleFavorite(item.id) },
+                        onDelete = { viewModel.removeItem(item.id) }
+                    )
                 }
             }
         }
@@ -180,60 +213,114 @@ fun FileManagerScreen(
 }
 
 @Composable
-private fun FileRowCard(
+private fun ShortcutCard(shortcut: ToolShortcut) {
+    Column(
+        modifier = Modifier
+            .width(100.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable { shortcut.onClick() }
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = shortcut.icon,
+            contentDescription = shortcut.label,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(28.dp)
+        )
+        Text(
+            text = shortcut.label,
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun FileGridCard(
     item: ManagedDocumentItem,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(
-            imageVector = if (item.isFolder) Icons.Outlined.Folder
-            else when (resolveFileKind(item.name, null)) {
-                FileKind.PDF -> Icons.Outlined.PictureAsPdf
-                FileKind.IMAGE -> Icons.Outlined.Image
-                FileKind.TEXT -> Icons.Outlined.Description
-                FileKind.WORD -> Icons.Outlined.Description
-                FileKind.EXCEL -> Icons.Outlined.TableChart
-                FileKind.POWERPOINT -> Icons.Outlined.Slideshow
-                FileKind.ARCHIVE -> Icons.Outlined.Archive
-                FileKind.OTHER -> Icons.Outlined.InsertDriveFile
-            },
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.name,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        // Vignette / icône
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = when (resolveFileKind(item.name, null)) {
+                    FileKind.PDF -> Icons.Outlined.PictureAsPdf
+                    FileKind.IMAGE -> Icons.Outlined.Image
+                    FileKind.TEXT -> Icons.Outlined.Description
+                    FileKind.WORD -> Icons.Outlined.Description
+                    FileKind.EXCEL -> Icons.Outlined.TableChart
+                    else -> Icons.Outlined.InsertDriveFile
+                },
+                contentDescription = null,
+                modifier = Modifier.size(48.dp),
+                tint = MaterialTheme.colorScheme.primary
             )
+        }
+        Text(
+            text = item.name,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
                 text = item.modifiedLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-        }
-        if (!item.isFolder) {
-            IconButton(onClick = onToggleFavorite) {
+            if (!item.isFolder) {
+                IconButton(
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        imageVector = if (item.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription = "Favori",
+                        modifier = Modifier.size(16.dp),
+                        tint = if (item.isFavorite) Color(0xFFEAB308) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(24.dp)
+            ) {
                 Icon(
-                    imageVector = if (item.isFavorite) Icons.Outlined.Star else Icons.Outlined.StarOutline,
-                    contentDescription = "Favori"
+                    Icons.Outlined.DeleteOutline,
+                    contentDescription = "Supprimer",
+                    modifier = Modifier.size(16.dp)
                 )
             }
-        }
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Supprimer")
         }
     }
 }

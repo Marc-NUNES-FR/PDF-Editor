@@ -81,7 +81,10 @@ fun PdfReaderApp() {
                             navController.navigate(AppRoutes.GENERIC_VIEWER)
                         }
                     }
-                }
+                },
+                onOpenToolbox = { navController.navigate(AppRoutes.TOOLBOX) },
+                onOpenScanner = { /* TODO: scanner */ },
+                onOpenSign = { /* TODO: sign */ }
             )
         }
 
