@@ -70,8 +70,9 @@ fun PdfReaderAnnotatorRoute(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val state by viewModel.uiState.collectAsState()
 
-    var showTextDialog by remember { mutableStateOf(false) }
-    var textDialogPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    // Édition de texte inline (pas de popup) : position + contenu en cours
+    var inlineTextPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var inlineTextContent by remember { mutableStateOf("") }
     var showModeMenu by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
     var noteDialogPosition by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
@@ -266,8 +267,8 @@ fun PdfReaderAnnotatorRoute(
                             )
                         },
                         onTextRequest = { offset ->
-                            textDialogPosition = offset
-                            showTextDialog = true
+                            inlineTextPosition = offset
+                            inlineTextContent = ""
                         },
                         onNoteRequest = { offset ->
                             noteDialogPosition = offset
@@ -321,6 +322,31 @@ fun PdfReaderAnnotatorRoute(
                         onLassoDelete = { id ->
                             viewModel.deleteLasso(activeTab.id, activeTab.currentPage, id)
                         },
+                        inlineTextPosition = inlineTextPosition,
+                        inlineTextContent = inlineTextContent,
+                        onInlineTextChange = { inlineTextContent = it },
+                        onInlineTextSave = { text ->
+                            state.activeTabId?.let { tabId ->
+                                inlineTextPosition?.let { pos ->
+                                    viewModel.addText(
+                                        tabId = tabId,
+                                        annotation = TextAnnotation(
+                                            pageIndex = state.activeTab?.currentPage ?: 0,
+                                            text = text,
+                                            position = pos,
+                                            color = state.toolStyle.color,
+                                            textSizeSp = 16f
+                                        )
+                                    )
+                                }
+                            }
+                            inlineTextPosition = null
+                            inlineTextContent = ""
+                        },
+                        onInlineTextCancel = {
+                            inlineTextPosition = null
+                            inlineTextContent = ""
+                        },
                         interactionsEnabled = state.mode != ReaderMode.VIEW,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -349,30 +375,6 @@ fun PdfReaderAnnotatorRoute(
                 } ?: Text("${activeTab.displayName} — Page ${activeTab.currentPage + 1} / ${activeTab.pageCount}")
             }
         }
-    }
-
-    if (showTextDialog && state.activeTabId != null && textDialogPosition != null) {
-        TextInputDialog(
-            onSave = { text ->
-                state.activeTabId?.let { tabId ->
-                    viewModel.addText(
-                        tabId = tabId,
-                        annotation = TextAnnotation(
-                            pageIndex = state.activeTab?.currentPage ?: 0,
-                            text = text,
-                            position = textDialogPosition!!,
-                            color = state.toolStyle.color
-                        )
-                    )
-                }
-                showTextDialog = false
-                textDialogPosition = null
-            },
-            onDismiss = {
-                showTextDialog = false
-                textDialogPosition = null
-            }
-        )
     }
 
     if (showNoteDialog && state.activeTabId != null && noteDialogPosition != null) {

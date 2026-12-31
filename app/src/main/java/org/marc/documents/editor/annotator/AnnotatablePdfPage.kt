@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.CopyAll
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
@@ -47,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -117,6 +121,11 @@ fun AnnotatablePdfPage(
     onLassoSelected: (String?) -> Unit = {},
     onLassoRedact: (String) -> Unit = {},
     onLassoDelete: (String) -> Unit = {},
+    inlineTextPosition: Offset? = null,
+    inlineTextContent: String = "",
+    onInlineTextChange: (String) -> Unit = {},
+    onInlineTextSave: (String) -> Unit = {},
+    onInlineTextCancel: () -> Unit = {},
     interactionsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -667,6 +676,63 @@ fun AnnotatablePdfPage(
                         }
 
                         c.restore()
+                    }
+                }
+            }
+
+            // Champ de texte inline (création sans popup)
+            if (inlineTextPosition != null && interactionsEnabled) {
+                val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+                LaunchedEffect(inlineTextPosition) {
+                    focusRequester.requestFocus()
+                }
+                Row(
+                    modifier = Modifier
+                        .offset { intOffset(inlineTextPosition!!.x, inlineTextPosition!!.y) }
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.White.copy(alpha = 0.95f))
+                        .border(1.dp, Color(0xFF2563EB), RoundedCornerShape(4.dp))
+                        .padding(4.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = inlineTextContent,
+                        onValueChange = onInlineTextChange,
+                        modifier = Modifier
+                            .width(200.dp)
+                            .focusRequester(focusRequester),
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        colors = androidx.compose.material3.TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent
+                        ),
+                        placeholder = { Text("Texte...", fontSize = 12.sp) }
+                    )
+                    IconButton(
+                        onClick = { onInlineTextSave(inlineTextContent) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = "Valider",
+                            tint = Color(0xFF2E7D32),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onInlineTextCancel,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Annuler",
+                            tint = Color(0xFFC62828),
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
