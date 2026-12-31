@@ -100,7 +100,7 @@ fun AnnotatablePdfPage(
     }
 
     val isDrawingTool = currentTool != AnnotationTool.TEXT && currentTool != AnnotationTool.LASSO
-    val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.toPx() }
+    val strokeWidthPx = with(density) { toPx(toolStyle.strokeWidthDp) }
 
     Box(
         modifier = modifier

@@ -145,7 +145,7 @@ fun PdfReaderAnnotatorRoute(
                                     pageIndex = activeTab.currentPage,
                                     path = path,
                                     color = state.toolStyle.color,
-                                    strokeWidth = with(density) { state.toolStyle.strokeWidthDp.toPx() },
+                                    strokeWidth = with(density) { toPx(state.toolStyle.strokeWidthDp) },
                                     isHighlighter = isHighlighter,
                                     isEraser = isEraser
                                 )
@@ -309,12 +309,11 @@ fun AnnotationToolbar(
                 }
             }
             item {
-                HorizontalDivider(
+                Box(
                     modifier = Modifier
                         .width(1.dp)
                         .height(24.dp)
-                        .align(Alignment.CenterVertically),
-                    color = MaterialTheme.colorScheme.outlineVariant
+                        .background(MaterialTheme.colorScheme.outlineVariant)
                 )
             }
             item {
