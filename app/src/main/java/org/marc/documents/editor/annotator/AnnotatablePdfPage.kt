@@ -126,12 +126,18 @@ fun AnnotatablePdfPage(
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
+    // Dimensions de la page à l'écran (en px) pour limiter le pan
+    var pageWidthPx by remember { mutableFloatStateOf(0f) }
+    var pageHeightPx by remember { mutableFloatStateOf(0f) }
     // Bucket de qualité : 1 = normal, 2 = zoomé, 4 = zoomé fort (cap pour éviter OOM)
     var qualityBucket by remember { mutableIntStateOf(1) }
     val transformableState = rememberTransformableState { zoom, pan, _ ->
         scale = (zoom * scale).coerceIn(0.5f, 5f)
-        offsetX += pan.x
-        offsetY += pan.y
+        // Limiter le pan pour que la page reste toujours visible à l'écran
+        val maxOffsetX = pageWidthPx * scale / 2f
+        val maxOffsetY = pageHeightPx * scale / 2f
+        offsetX = (offsetX + pan.x).coerceIn(-maxOffsetX, maxOffsetX)
+        offsetY = (offsetY + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
     }
 
     // Mettre à jour le bucket de qualité selon le niveau de zoom
@@ -230,6 +236,11 @@ fun AnnotatablePdfPage(
         val fitScale = minOf(constraintWidth.value / pdfWidth, constraintHeight.value / pdfHeight)
         val pageWidthDp = (pdfWidth * fitScale).dp
         val pageHeightDp = (pdfHeight * fitScale).dp
+        // Mettre à jour les dimensions en px pour le clamp du pan
+        LaunchedEffect(pageWidthDp, pageHeightDp) {
+            pageWidthPx = with(density) { pageWidthDp.toPx() }
+            pageHeightPx = with(density) { pageHeightDp.toPx() }
+        }
 
         Box(
             modifier = Modifier
