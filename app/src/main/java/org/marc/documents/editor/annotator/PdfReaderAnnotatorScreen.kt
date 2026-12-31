@@ -303,6 +303,16 @@ fun PdfReaderAnnotatorRoute(
                                 id = id
                             ) { it.copy(textSizeSp = newSizeSp) }
                         },
+                        onLassoComplete = { points ->
+                            viewModel.addLasso(
+                                tabId = activeTab.id,
+                                lasso = LassoAnnotation(
+                                    pageIndex = activeTab.currentPage,
+                                    points = points,
+                                    color = state.toolStyle.color
+                                )
+                            )
+                        },
                         interactionsEnabled = state.mode != ReaderMode.VIEW,
                         modifier = Modifier.fillMaxSize()
                     )

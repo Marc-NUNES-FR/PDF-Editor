@@ -7,6 +7,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -72,7 +73,7 @@ import kotlin.math.max
 
 /** Style de dessin pour chaque outil. */
 enum class StrokeStyle {
-    SOLID, HIGHLIGHT, ERASER, UNDERLINE, STRIKE, NOTE, TEXT, MEASURE, REDACT
+    SOLID, HIGHLIGHT, ERASER, UNDERLINE, STRIKE, NOTE, TEXT, MEASURE, REDACT, LASSO
 }
 
 fun AnnotationTool.strokeStyle(): StrokeStyle = when (this) {
@@ -85,6 +86,7 @@ fun AnnotationTool.strokeStyle(): StrokeStyle = when (this) {
     AnnotationTool.TEXT -> StrokeStyle.TEXT
     AnnotationTool.MEASURE -> StrokeStyle.MEASURE
     AnnotationTool.REDACT -> StrokeStyle.REDACT
+    AnnotationTool.LASSO -> StrokeStyle.LASSO
 }
 
 @OptIn(ExperimentalTextApi::class)
@@ -107,6 +109,7 @@ fun AnnotatablePdfPage(
     onRotateText: (String) -> Unit = {},
     onDeleteText: (String) -> Unit = {},
     onTextResize: (String, Float) -> Unit = { _, _ -> },
+    onLassoComplete: (List<Offset>) -> Unit = {},
     interactionsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -229,43 +232,15 @@ fun AnnotatablePdfPage(
                 contentScale = ContentScale.FillBounds
             )
 
-            // Zone de tap unique pour texte/note — au-dessus de tout,
-            // avec hit-testing des textes existants.
+            // Zone de tap pour créer un nouveau texte/note — EN DESSOUS des textes
+            // existants pour qu'ils puissent être cliqués en priorité.
             if (tapEnabled) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(strokeStyle, annotations.texts) {
+                        .pointerInput(strokeStyle) {
                             detectTapGestures { tapOffset ->
-                                // Hit-testing : vérifier si le tap est sur un texte existant
-                                val hit = annotations.texts.firstOrNull { textAnn ->
-                                    val textLayout = textMeasurer.measure(
-                                        text = textAnn.text,
-                                        style = androidx.compose.ui.text.TextStyle(
-                                            fontSize = textAnn.textSizeSp.sp,
-                                            fontFamily = when (textAnn.fontFamily) {
-                                                "Serif" -> androidx.compose.ui.text.font.FontFamily.Serif
-                                                "Monospace" -> androidx.compose.ui.text.font.FontFamily.Monospace
-                                                else -> androidx.compose.ui.text.font.FontFamily.Default
-                                            },
-                                            fontWeight = if (textAnn.bold) androidx.compose.ui.text.font.FontWeight.Bold
-                                            else androidx.compose.ui.text.font.FontWeight.Normal,
-                                            fontStyle = if (textAnn.italic) androidx.compose.ui.text.font.FontStyle.Italic
-                                            else androidx.compose.ui.text.font.FontStyle.Normal
-                                        )
-                                    )
-                                    val rect = Rect(
-                                        offset = textAnn.position,
-                                        size = androidx.compose.ui.geometry.Size(
-                                            textLayout.size.width.toFloat(),
-                                            textLayout.size.height.toFloat()
-                                        )
-                                    )
-                                    rect.contains(tapOffset)
-                                }
-                                if (hit != null) {
-                                    onTextSelected(hit.id)
-                                } else if (strokeStyle == StrokeStyle.TEXT) {
+                                if (strokeStyle == StrokeStyle.TEXT) {
                                     onTextRequest(tapOffset)
                                 } else {
                                     onNoteRequest(tapOffset)
@@ -275,7 +250,7 @@ fun AnnotatablePdfPage(
                 )
             }
 
-            // Annotations texte existantes (visuelles uniquement, le tap est géré ci-dessus)
+            // Annotations texte existantes : tap pour sélectionner, drag pour déplacer
             annotations.texts.forEach { textAnn ->
                 val isSelected = textAnn.id == selectedTextId
                 Text(
@@ -295,9 +270,13 @@ fun AnnotatablePdfPage(
                         .offset { intOffset(textAnn.position.x, textAnn.position.y) }
                         .graphicsLayer { rotationZ = textAnn.rotationDegrees }
                         .then(
-                            if (isSelected && interactionsEnabled) Modifier
+                            if (!interactionsEnabled) Modifier
+                            else if (isSelected) Modifier
                                 .background(Color(0x220030AC))
                                 .border(1.dp, Color(0xFF2563EB), RoundedCornerShape(2.dp))
+                                // Consomme le tap (ne fait rien) pour ne pas descendre
+                                // à la zone de création de texte en dessous.
+                                .clickable { }
                                 .pointerInput(textAnn.id) {
                                     var startPos = textAnn.position
                                     var totalDrag = Offset.Zero
@@ -314,7 +293,7 @@ fun AnnotatablePdfPage(
                                         onDragCancel = {}
                                     )
                                 }
-                            else Modifier
+                            else Modifier.clickable { onTextSelected(textAnn.id) }
                         )
                 )
 
@@ -427,11 +406,15 @@ fun AnnotatablePdfPage(
                                 onDrag = { change, _ -> currentPoints = currentPoints + change.position },
                                 onDragEnd = {
                                     if (currentPoints.size >= 2) {
-                                        val path = Path().apply {
-                                            moveTo(currentPoints.first().x, currentPoints.first().y)
-                                            currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                                        if (strokeStyle == StrokeStyle.LASSO && currentPoints.size >= 3) {
+                                            onLassoComplete(currentPoints)
+                                        } else if (strokeStyle != StrokeStyle.LASSO) {
+                                            val path = Path().apply {
+                                                moveTo(currentPoints.first().x, currentPoints.first().y)
+                                                currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                                            }
+                                            onStrokeComplete(path)
                                         }
-                                        onStrokeComplete(path)
                                     }
                                     currentPoints = emptyList()
                                 },
@@ -439,6 +422,54 @@ fun AnnotatablePdfPage(
                             )
                         }
                 ) {
+                    // Lassos existants (bord pointillé bleu)
+                    annotations.lassos.forEach { lasso ->
+                        if (lasso.points.size >= 3) {
+                            val path = Path().apply {
+                                moveTo(lasso.points.first().x, lasso.points.first().y)
+                                lasso.points.drop(1).forEach { lineTo(it.x, it.y) }
+                                close()
+                            }
+                            drawPath(
+                                path = path,
+                                color = lasso.color.copy(alpha = 0.7f),
+                                style = Stroke(
+                                    width = 2.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                                        floatArrayOf(8f, 4f), 0f
+                                    )
+                                )
+                            )
+                            // Fond semi-transparent
+                            drawPath(
+                                path = path,
+                                color = lasso.color.copy(alpha = 0.08f)
+                            )
+                        }
+                    }
+
+                    // Lasso en cours
+                    if (strokeStyle == StrokeStyle.LASSO && currentPoints.size >= 2) {
+                        val path = Path().apply {
+                            moveTo(currentPoints.first().x, currentPoints.first().y)
+                            currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+                        }
+                        drawPath(
+                            path = path,
+                            color = toolStyle.color,
+                            style = Stroke(
+                                width = 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                                    floatArrayOf(8f, 4f), 0f
+                                )
+                            )
+                        )
+                    }
+
                     drawIntoCanvas { composeCanvas ->
                         val c = composeCanvas.nativeCanvas
                         c.saveLayer(null, null, android.graphics.Canvas.ALL_SAVE_FLAG)

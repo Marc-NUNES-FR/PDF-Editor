@@ -53,6 +53,7 @@ enum class AnnotationTool(val label: String, val icon: ImageVector) {
     STRIKE("Barré", Icons.Outlined.StrikethroughS),
     HIGHLIGHTER("Surligneur", Icons.Outlined.BorderColor),
     ERASER("Gomme", Icons.Outlined.CleaningServices),
+    LASSO("Sélection lasso", Icons.Outlined.Gesture),
     TEXT("Texte", Icons.Outlined.TextFields),
     MEASURE("Mesurer", Icons.Outlined.Straighten),
     REDACT("Rédiger", Icons.Outlined.HideSource)
@@ -111,10 +112,19 @@ data class NoteAnnotation(
     val color: Color = Color(0xFFEAB308)
 )
 
+/** Une sélection lasso (polygone libre) sur une page. */
+data class LassoAnnotation(
+    val id: String = UUID.randomUUID().toString(),
+    val pageIndex: Int,
+    val points: List<Offset>,
+    val color: Color = Color(0xFF2563EB)
+)
+
 data class PageAnnotations(
     val strokes: List<StrokeAnnotation> = emptyList(),
     val texts: List<TextAnnotation> = emptyList(),
-    val notes: List<NoteAnnotation> = emptyList()
+    val notes: List<NoteAnnotation> = emptyList(),
+    val lassos: List<LassoAnnotation> = emptyList()
 )
 
 data class AnnotatorUiState(
@@ -151,6 +161,7 @@ data class AnnotatorUiState(
             AnnotationTool.TEXT,
             AnnotationTool.NOTE,
             AnnotationTool.CALLOUT,
+            AnnotationTool.LASSO,
             AnnotationTool.HIGHLIGHTER,
             AnnotationTool.STRIKE,
             AnnotationTool.SQUIGGLY
@@ -406,6 +417,38 @@ class AnnotatorViewModel : ViewModel() {
                     .apply {
                         val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
                         tabMap[annotation.pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    fun addLasso(tabId: String, lasso: LassoAnnotation) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, lasso.pageIndex)
+            val newPageAnns = pageAnns.copy(lassos = pageAnns.lassos + lasso)
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[lasso.pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    fun deleteLasso(tabId: String, pageIndex: Int, id: String) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            val newPageAnns = pageAnns.copy(lassos = pageAnns.lassos.filterNot { it.id == id })
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
                         put(tabId, tabMap)
                     }
             )
