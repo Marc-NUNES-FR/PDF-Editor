@@ -12,7 +12,9 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatUnderlined
 import androidx.compose.material.icons.outlined.Gesture
+import androidx.compose.material.icons.outlined.HideSource
 import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.StrikethroughS
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.ui.geometry.Offset
@@ -52,7 +54,9 @@ enum class AnnotationTool(val label: String, val icon: ImageVector) {
     HIGHLIGHTER("Surligneur", Icons.Outlined.BorderColor),
     ERASER("Gomme", Icons.Outlined.CleaningServices),
     LASSO("Sélection lasso", Icons.Outlined.Gesture),
-    TEXT("Texte", Icons.Outlined.TextFields)
+    TEXT("Texte", Icons.Outlined.TextFields),
+    MEASURE("Mesurer", Icons.Outlined.Straighten),
+    REDACT("Rédiger", Icons.Outlined.HideSource)
 }
 
 enum class PageBackgroundMode(val label: String) {
@@ -157,13 +161,31 @@ data class AnnotatorUiState(
             AnnotationTool.MAGIC_DRAW,
             AnnotationTool.ERASER
         )
-        ReaderMode.INSERT -> listOf(AnnotationTool.TEXT, AnnotationTool.NOTE)
-        ReaderMode.MEASURE -> emptyList()
-        ReaderMode.STYLES -> listOf(AnnotationTool.PEN, AnnotationTool.HIGHLIGHTER)
-        ReaderMode.FILL_AND_SIGN -> listOf(AnnotationTool.TEXT, AnnotationTool.NOTE)
-        ReaderMode.FORM_PREPARE -> listOf(AnnotationTool.TEXT)
-        ReaderMode.CONVERT -> emptyList()
-        ReaderMode.REDACT -> listOf(AnnotationTool.HIGHLIGHTER, AnnotationTool.STRIKE)
+        ReaderMode.INSERT -> listOf(
+            AnnotationTool.TEXT,
+            AnnotationTool.NOTE,
+            AnnotationTool.CALLOUT
+        )
+        ReaderMode.MEASURE -> listOf(AnnotationTool.MEASURE)
+        ReaderMode.STYLES -> listOf(
+            AnnotationTool.PEN,
+            AnnotationTool.HIGHLIGHTER,
+            AnnotationTool.ERASER
+        )
+        ReaderMode.FILL_AND_SIGN -> listOf(
+            AnnotationTool.TEXT,
+            AnnotationTool.NOTE,
+            AnnotationTool.PEN
+        )
+        ReaderMode.FORM_PREPARE -> listOf(
+            AnnotationTool.TEXT,
+            AnnotationTool.NOTE
+        )
+        ReaderMode.CONVERT -> listOf(AnnotationTool.TEXT)
+        ReaderMode.REDACT -> listOf(
+            AnnotationTool.REDACT,
+            AnnotationTool.ERASER
+        )
     }
 
     /** Outils visibles dans la barre pour le mode donné. */

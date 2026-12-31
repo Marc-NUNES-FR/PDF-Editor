@@ -454,9 +454,9 @@ fun AnnotationToolbar(
     )
 
     val strokeStyle = selectedTool.strokeStyle()
-    val showColor = strokeStyle !in setOf(StrokeStyle.ERASER)
+    val showColor = strokeStyle !in setOf(StrokeStyle.ERASER, StrokeStyle.REDACT)
     val showStrokeWidth = strokeStyle in setOf(
-        StrokeStyle.SOLID, StrokeStyle.HIGHLIGHT, StrokeStyle.ERASER
+        StrokeStyle.SOLID, StrokeStyle.HIGHLIGHT, StrokeStyle.ERASER, StrokeStyle.REDACT
     )
     val showEraserType = strokeStyle == StrokeStyle.ERASER
 

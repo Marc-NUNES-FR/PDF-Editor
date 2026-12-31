@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -64,10 +65,12 @@ enum class StrokeStyle {
     SOLID,      // Stylo : trait opaque uniforme
     HIGHLIGHT,  // Surligneur : trait épais semi-transparent
     ERASER,     // Gomme : efface (couleur de fond)
-    UNDERLINE,  // Soulignement : ligne fine en bas
-    STRIKE,     // Barré : ligne au milieu
-    NOTE,       // Note : petite icône à l'endroit du clic
-    TEXT        // Texte : ouverture du dialogue
+    UNDERLINE,  // Soulignement : ligne fine
+    STRIKE,     // Barré : ligne fine
+    NOTE,       // Note : icône à l endroit du clic
+    TEXT,       // Texte : ouverture du dialogue
+    MEASURE,    // Mesure : ligne avec distance affichée
+    REDACT      // Rédiger : rectangle noir opaque
 }
 
 fun AnnotationTool.strokeStyle(): StrokeStyle = when (this) {
@@ -78,6 +81,8 @@ fun AnnotationTool.strokeStyle(): StrokeStyle = when (this) {
     AnnotationTool.STRIKE -> StrokeStyle.STRIKE
     AnnotationTool.NOTE, AnnotationTool.CALLOUT -> StrokeStyle.NOTE
     AnnotationTool.TEXT -> StrokeStyle.TEXT
+    AnnotationTool.MEASURE -> StrokeStyle.MEASURE
+    AnnotationTool.REDACT -> StrokeStyle.REDACT
     AnnotationTool.LASSO -> StrokeStyle.SOLID
 }
 
@@ -166,7 +171,6 @@ fun AnnotatablePdfPage(
     val strokeStyle = currentTool.strokeStyle()
     val isDrawingTool = strokeStyle != StrokeStyle.TEXT && strokeStyle != StrokeStyle.NOTE
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
-
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         when {
             bitmap == null -> {
@@ -425,6 +429,53 @@ fun AnnotatablePdfPage(
                                 join = StrokeJoin.Round
                             )
                         )
+                        StrokeStyle.MEASURE -> {
+                            // Ligne de mesure avec extrémités
+                            val start = currentPoints.first()
+                            val end = currentPoints.last()
+                            drawLine(
+                                color = toolStyle.color,
+                                start = start,
+                                end = end,
+                                strokeWidth = 2.dp.toPx()
+                            )
+                            // Points aux extrémités
+                            drawCircle(toolStyle.color, 6.dp.toPx(), start)
+                            drawCircle(toolStyle.color, 6.dp.toPx(), end)
+                            // Distance au milieu
+                            val distancePx = kotlin.math.hypot(end.x - start.x, end.y - start.y)
+                            val distanceDp = with(density) { distancePx.toDp() }
+                            val midX = (start.x + end.x) / 2f
+                            val midY = (start.y + end.y) / 2f
+                            val paint = android.graphics.Paint().apply {
+                                color = android.graphics.Color.argb(
+                                    (toolStyle.color.alpha * 255).toInt(),
+                                    (toolStyle.color.red * 255).toInt(),
+                                    (toolStyle.color.green * 255).toInt(),
+                                    (toolStyle.color.blue * 255).toInt()
+                                )
+                                textSize = with(density) { 14.sp.toPx() }
+                                isAntiAlias = true
+                            }
+                            drawContext.canvas.nativeCanvas.drawText(
+                                "${distanceDp.value.toInt()} dp",
+                                midX,
+                                midY - 10.dp.toPx(),
+                                paint
+                            )
+                        }
+                        StrokeStyle.REDACT -> {
+                            // Couverture noire opaque (rédaction)
+                            drawPath(
+                                path = path,
+                                color = Color.Black,
+                                style = Stroke(
+                                    width = strokeWidthPx * 6,
+                                    cap = StrokeCap.Square,
+                                    join = StrokeJoin.Miter
+                                )
+                            )
+                        }
                         else -> drawPath(
                             path = path,
                             color = toolStyle.color,
