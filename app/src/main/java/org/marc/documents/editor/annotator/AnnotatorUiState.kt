@@ -291,7 +291,10 @@ class AnnotatorViewModel : ViewModel() {
             val togglePopover = state.selectedTool == tool && !state.showStylePopover
             state.copy(
                 selectedTool = tool,
-                showStylePopover = togglePopover
+                showStylePopover = togglePopover,
+                // Changement d'outil → désélectionner texte et lasso
+                selectedTextAnnotationId = null,
+                selectedLassoId = null
             )
         }
     }
@@ -328,7 +331,7 @@ class AnnotatorViewModel : ViewModel() {
     }
 
     fun selectTextAnnotation(tabId: String, pageIndex: Int, id: String?) {
-        _uiState.update { it.copy(selectedTextAnnotationId = id) }
+        _uiState.update { it.copy(selectedTextAnnotationId = id, selectedLassoId = null) }
     }
 
     /** Met à jour une annotation texte (position, style, contenu). */
@@ -430,7 +433,10 @@ class AnnotatorViewModel : ViewModel() {
                         val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
                         tabMap[annotation.pageIndex] = newPageAnns
                         put(tabId, tabMap)
-                    }
+                    },
+                // Nouveau texte créé → désélectionner l'ancien
+                selectedTextAnnotationId = null,
+                selectedLassoId = null
             )
         }
     }
@@ -469,7 +475,7 @@ class AnnotatorViewModel : ViewModel() {
     }
 
     fun selectLasso(id: String?) {
-        _uiState.update { it.copy(selectedLassoId = id) }
+        _uiState.update { it.copy(selectedLassoId = id, selectedTextAnnotationId = null) }
     }
 
     fun redactLasso(tabId: String, pageIndex: Int, id: String) {
