@@ -4,6 +4,17 @@ import android.content.Context
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.BorderColor
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FormatUnderlined
+import androidx.compose.material.icons.outlined.Gesture
+import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.StrikethroughS
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -24,16 +35,16 @@ enum class ReaderMode(val label: String) {
 }
 
 enum class AnnotationTool(val label: String, val icon: ImageVector) {
-    PEN("Stylet intelligent", androidx.compose.material.icons.Icons.Outlined.Edit),
-    MAGIC_DRAW("Dessin automatique", androidx.compose.material.icons.Icons.Outlined.AutoFixHigh),
-    NOTE("Note", androidx.compose.material.icons.Icons.Outlined.ChatBubbleOutline),
-    CALLOUT("Annotation", androidx.compose.material.icons.Icons.Outlined.RateReview),
-    SQUIGGLY("Soulignement ondulé", androidx.compose.material.icons.Icons.Outlined.FormatUnderlined),
-    STRIKE("Barré", androidx.compose.material.icons.Icons.Outlined.StrikethroughS),
-    HIGHLIGHTER("Surligneur", androidx.compose.material.icons.Icons.Outlined.BorderColor),
-    ERASER("Gomme", androidx.compose.material.icons.Icons.Outlined.CleaningServices),
-    LASSO("Sélection lasso", androidx.compose.material.icons.Icons.Outlined.Gesture),
-    TEXT("Texte", androidx.compose.material.icons.Icons.Outlined.TextFields)
+    PEN("Stylet intelligent", Icons.Outlined.Edit),
+    MAGIC_DRAW("Dessin automatique", Icons.Outlined.AutoFixHigh),
+    NOTE("Note", Icons.Outlined.ChatBubbleOutline),
+    CALLOUT("Annotation", Icons.Outlined.RateReview),
+    SQUIGGLY("Soulignement ondulé", Icons.Outlined.FormatUnderlined),
+    STRIKE("Barré", Icons.Outlined.StrikethroughS),
+    HIGHLIGHTER("Surligneur", Icons.Outlined.BorderColor),
+    ERASER("Gomme", Icons.Outlined.CleaningServices),
+    LASSO("Sélection lasso", Icons.Outlined.Gesture),
+    TEXT("Texte", Icons.Outlined.TextFields)
 }
 
 enum class PageBackgroundMode(val label: String) {
