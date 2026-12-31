@@ -83,5 +83,8 @@ dependencies {
     // PDFBox-Android : extraction de texte avec positions (pour surligner/barrer le texte PDF)
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     
+    // DataStore : persistance de la liste des documents ouverts
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
+    
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

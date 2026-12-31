@@ -35,6 +35,13 @@ fun FileManagerScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         uri?.let {
+            // Prendre la permission persistable pour rouvrir le fichier après redémarrage
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    it,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) { }
             viewModel.importPdf(
                 uri = it,
                 displayName = resolveDisplayName(context, it),

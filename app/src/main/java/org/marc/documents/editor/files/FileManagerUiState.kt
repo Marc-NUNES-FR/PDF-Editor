@@ -1,11 +1,15 @@
 package org.marc.documents.editor.files
 
+import android.app.Application
 import android.net.Uri
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 enum class FileSourceFilter(val label: String) {
     ALL("Tous les fichiers"),
@@ -57,9 +61,25 @@ data class FileManagerUiState(
             )
 }
 
-class FileManagerViewModel : ViewModel() {
+class FileManagerViewModel(application: Application) : AndroidViewModel(application) {
+    private val store = DocumentStore(application)
+
     private val _uiState = MutableStateFlow(FileManagerUiState())
     val uiState: StateFlow<FileManagerUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            store.loadItems().first().let { saved ->
+                _uiState.update { it.copy(items = saved) }
+            }
+        }
+    }
+
+    private fun persist() {
+        viewModelScope.launch {
+            store.saveItems(_uiState.value.items)
+        }
+    }
 
     fun setSourceFilter(filter: FileSourceFilter) {
         _uiState.update { it.copy(sourceFilter = filter) }
@@ -85,6 +105,7 @@ class FileManagerViewModel : ViewModel() {
         _uiState.update { state ->
             state.copy(items = listOf(newItem) + state.items.filterNot { it.id == newItem.id })
         }
+        persist()
     }
 
     fun toggleFavorite(id: String) {
@@ -95,11 +116,13 @@ class FileManagerViewModel : ViewModel() {
                 }
             )
         }
+        persist()
     }
 
     fun removeItem(id: String) {
         _uiState.update { state ->
             state.copy(items = state.items.filterNot { it.id == id })
         }
+        persist()
     }
 }
