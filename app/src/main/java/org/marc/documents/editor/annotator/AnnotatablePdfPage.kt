@@ -106,6 +106,7 @@ fun AnnotatablePdfPage(
     onDuplicateText: (String) -> Unit = {},
     onRotateText: (String) -> Unit = {},
     onDeleteText: (String) -> Unit = {},
+    onTextResize: (String, Float) -> Unit = { _, _ -> },
     interactionsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -317,7 +318,27 @@ fun AnnotatablePdfPage(
                         )
                 )
 
-                if (isSelected) {
+                if (isSelected && interactionsEnabled) {
+                    // Mesurer le texte pour connaître ses dimensions
+                    val textLayout = textMeasurer.measure(
+                        text = textAnn.text,
+                        style = androidx.compose.ui.text.TextStyle(
+                            fontSize = textAnn.textSizeSp.sp,
+                            fontFamily = when (textAnn.fontFamily) {
+                                "Serif" -> androidx.compose.ui.text.font.FontFamily.Serif
+                                "Monospace" -> androidx.compose.ui.text.font.FontFamily.Monospace
+                                else -> androidx.compose.ui.text.font.FontFamily.Default
+                            },
+                            fontWeight = if (textAnn.bold) androidx.compose.ui.text.font.FontWeight.Bold
+                            else androidx.compose.ui.text.font.FontWeight.Normal,
+                            fontStyle = if (textAnn.italic) androidx.compose.ui.text.font.FontStyle.Italic
+                            else androidx.compose.ui.text.font.FontStyle.Normal
+                        )
+                    )
+                    val textWidth = textLayout.size.width.toFloat()
+                    val textHeight = textLayout.size.height.toFloat()
+
+                    // Barre d'outils flottante au-dessus du texte
                     Row(
                         modifier = Modifier
                             .offset {
@@ -336,6 +357,47 @@ fun AnnotatablePdfPage(
                         FloatingToolButton(Icons.Outlined.CopyAll, "Dupliquer") { onDuplicateText(textAnn.id) }
                         FloatingToolButton(Icons.Outlined.RotateRight, "Pivoter") { onRotateText(textAnn.id) }
                         FloatingToolButton(Icons.Outlined.DeleteOutline, "Supprimer") { onDeleteText(textAnn.id) }
+                    }
+
+                    // Poignées de redimensionnement aux 4 coins
+                    val handleSize = with(density) { 12.dp.toPx() }
+                    val corners = listOf(
+                        Offset(textAnn.position.x, textAnn.position.y), // haut-gauche
+                        Offset(textAnn.position.x + textWidth, textAnn.position.y), // haut-droit
+                        Offset(textAnn.position.x, textAnn.position.y + textHeight), // bas-gauche
+                        Offset(textAnn.position.x + textWidth, textAnn.position.y + textHeight) // bas-droit
+                    )
+                    corners.forEachIndexed { index, corner ->
+                        Box(
+                            modifier = Modifier
+                                .offset { intOffset(corner.x - handleSize / 2, corner.y - handleSize / 2) }
+                                .size(12.dp)
+                                .background(Color.White, RoundedCornerShape(50))
+                                .border(2.dp, Color(0xFF2563EB), RoundedCornerShape(50))
+                                .pointerInput(textAnn.id, index) {
+                                    val opposite = corners[3 - index] // coin opposé
+                                    val startSize = textAnn.textSizeSp
+                                    var startDist = 1f
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            startDist = kotlin.math.hypot(
+                                                corner.x - opposite.x,
+                                                corner.y - opposite.y
+                                            ).coerceAtLeast(1f)
+                                        },
+                                        onDrag = { change, _ ->
+                                            val currentDist = kotlin.math.hypot(
+                                                change.position.x - opposite.x,
+                                                change.position.y - opposite.y
+                                            )
+                                            val ratio = (currentDist / startDist).coerceIn(0.3f, 3f)
+                                            onTextResize(textAnn.id, (startSize * ratio).coerceIn(8f, 72f))
+                                        },
+                                        onDragEnd = {},
+                                        onDragCancel = {}
+                                    )
+                                }
+                        )
                     }
                 }
             }

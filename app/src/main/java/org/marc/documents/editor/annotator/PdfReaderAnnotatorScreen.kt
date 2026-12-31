@@ -296,6 +296,13 @@ fun PdfReaderAnnotatorRoute(
                         onDeleteText = { id ->
                             viewModel.deleteTextAnnotation(activeTab.id, activeTab.currentPage, id)
                         },
+                        onTextResize = { id, newSizeSp ->
+                            viewModel.updateTextAnnotation(
+                                tabId = activeTab.id,
+                                pageIndex = activeTab.currentPage,
+                                id = id
+                            ) { it.copy(textSizeSp = newSizeSp) }
+                        },
                         interactionsEnabled = state.mode != ReaderMode.VIEW,
                         modifier = Modifier.fillMaxSize()
                     )
