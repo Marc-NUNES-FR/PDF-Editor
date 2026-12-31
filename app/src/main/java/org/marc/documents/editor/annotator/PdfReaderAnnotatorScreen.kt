@@ -25,8 +25,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+
+@Composable
+fun TooltipIconButton(
+    tooltip: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.then(
+            Modifier.pointerInput(tooltip) {
+                detectTapGestures(
+                    onLongPress = {
+                        android.widget.Toast.makeText(context, tooltip, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        ),
+        enabled = enabled
+    ) {
+        content()
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,21 +116,21 @@ fun PdfReaderAnnotatorRoute(
                         }
                     },
                     navigationIcon = {
-                        IconButton(onClick = onBackToFiles) {
+                        TooltipIconButton(tooltip = "Retour aux fichiers", onClick = onBackToFiles) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Retour")
                         }
                     },
                     actions = {
-                        IconButton(onClick = onOpenSearch) {
+                        TooltipIconButton(tooltip = "Rechercher dans le PDF", onClick = onOpenSearch) {
                             Icon(Icons.Outlined.Search, contentDescription = "Rechercher")
                         }
-                        IconButton(onClick = { onOpenThumbnails(state.activeTab?.pageCount ?: 0) }) {
+                        TooltipIconButton(tooltip = "Vignettes des pages", onClick = { onOpenThumbnails(state.activeTab?.pageCount ?: 0) }) {
                             Icon(Icons.Outlined.GridView, contentDescription = "Vignettes")
                         }
-                        IconButton(onClick = onOpenToolbox) {
+                        TooltipIconButton(tooltip = "Boîte à outils", onClick = onOpenToolbox) {
                             Icon(Icons.Outlined.Build, contentDescription = "Boîte à outils")
                         }
-                        IconButton(onClick = onOpenSettings) {
+                        TooltipIconButton(tooltip = "Paramètres", onClick = onOpenSettings) {
                             Icon(Icons.Outlined.Settings, contentDescription = "Paramètres")
                         }
                     }
@@ -270,6 +298,28 @@ fun PdfReaderAnnotatorRoute(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                    // Message d'aide selon l'outil actif
+                    val helpText = when (state.selectedTool) {
+                        AnnotationTool.TEXT -> "Tape sur la page pour ajouter du texte"
+                        AnnotationTool.NOTE, AnnotationTool.CALLOUT -> "Tape sur la page pour placer une note"
+                        else -> null
+                    }
+                    if (helpText != null) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(16.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = helpText,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
                 } ?: Text("${activeTab.displayName} — Page ${activeTab.currentPage + 1} / ${activeTab.pageCount}")
             }
         }
@@ -477,7 +527,8 @@ fun AnnotationToolbar(
         ) {
             items(tools) { tool ->
                 val isSelected = tool == selectedTool
-                IconButton(
+                TooltipIconButton(
+                    tooltip = tool.label,
                     onClick = { onToolSelected(tool) },
                     modifier = Modifier
                         .size(40.dp)
@@ -505,7 +556,10 @@ fun AnnotationToolbar(
                 )
             }
             item {
-                IconButton(onClick = onToggleControls) {
+                TooltipIconButton(
+                    tooltip = if (showControls) "Masquer les options" else "Options de l'outil",
+                    onClick = onToggleControls
+                ) {
                     Icon(
                         imageVector = if (showControls) Icons.Outlined.ExpandLess else Icons.Outlined.Tune,
                         contentDescription = if (showControls) "Masquer les options" else "Options de l'outil"
@@ -513,17 +567,17 @@ fun AnnotationToolbar(
                 }
             }
             item {
-                IconButton(onClick = onCustomize) {
+                TooltipIconButton(tooltip = "Personnaliser la barre", onClick = onCustomize) {
                     Icon(Icons.Outlined.Tune, contentDescription = "Modifier la barre d'outils")
                 }
             }
             item {
-                IconButton(onClick = onUndo) {
+                TooltipIconButton(tooltip = "Annuler", onClick = onUndo) {
                     Icon(Icons.Outlined.Undo, contentDescription = "Annuler")
                 }
             }
             item {
-                IconButton(onClick = onClearPage) {
+                TooltipIconButton(tooltip = "Effacer la page", onClick = onClearPage) {
                     Icon(Icons.Outlined.DeleteSweep, contentDescription = "Effacer la page")
                 }
             }
