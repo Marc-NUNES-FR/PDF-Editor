@@ -112,15 +112,18 @@ fun DrawingLayer(
                     val down = firstDown!!
                     val activeId = down.id
                     var totalDist = 0f
+                    val isRect = currentTool == AnnotationTool.SELECT_RECT
 
                     // Démarrer le tracé
-                    currentPath.reset()
-                    currentPath.moveTo(down.position.x, down.position.y)
+                    if (!isRect) {
+                        currentPath.reset()
+                        currentPath.moveTo(down.position.x, down.position.y)
+                        pointsBuffer.clear()
+                        pointsBuffer.add(down.position)
+                    }
                     startPoint = down.position
                     currentPoint = down.position
                     pointCount = 1
-                    pointsBuffer.clear()
-                    pointsBuffer.add(down.position)
                     drawTrigger++
                     onTextSelected(null)
                     onLassoSelected(null)
@@ -142,10 +145,12 @@ fun DrawingLayer(
 
                         if (change.pressed) {
                             val dragAmount = change.position - change.previousPosition
-                            currentPath.lineTo(change.position.x, change.position.y)
+                            if (!isRect) {
+                                currentPath.lineTo(change.position.x, change.position.y)
+                                pointsBuffer.add(change.position)
+                            }
                             currentPoint = change.position
                             pointCount++
-                            pointsBuffer.add(change.position)
                             totalDist += hypot(dragAmount.x, dragAmount.y)
                             drawTrigger++
                             change.consume()
@@ -258,19 +263,21 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLassos(
                     drawPath(path = path, color = Color.Black)
                 } else {
                     val isSel = lasso.id == selectedLassoId
+                    // Fond semi-transparent : confirme la zone capturée sans masquer le texte
+                    drawPath(path = path, color = lasso.color.copy(alpha = if (isSel) 0.12f else 0.08f))
+                    // Contour en pointillés type "marching ants"
                     drawPath(
                         path = path,
-                        color = lasso.color.copy(alpha = if (isSel) 1f else 0.6f),
+                        color = if (isSel) Color(0xFF2563EB) else lasso.color.copy(alpha = 0.7f),
                         style = Stroke(
                             width = if (isSel) 2.dp.toPx() else 1.5.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round,
                             pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                                floatArrayOf(4f, 2f), 0f
+                                floatArrayOf(12f, 6f), 0f
                             )
                         )
                     )
-                    drawPath(path = path, color = lasso.color.copy(alpha = if (isSel) 0.08f else 0.04f))
                 }
             }
         }
