@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -592,17 +594,38 @@ fun AnnotatablePdfPage(
                 }
             }
 
-            // Notes
+            // Notes : tap pour lire le contenu dans un popup ancré
+            val selectedNote = remember { mutableStateOf<NoteAnnotation?>(null) }
             annotations.notes.forEach { note ->
                 Box(
                     modifier = Modifier
                         .offset { intOffset(note.position.x, note.position.y) }
                         .size(28.dp)
                         .background(note.color, RoundedCornerShape(50))
-                        .border(1.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(50)),
+                        .border(1.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(50))
+                        .clickable {
+                            selectedNote.value = if (selectedNote.value?.id == note.id) null else note
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(text = "💬", fontSize = 14.sp)
+                }
+                // Popup de lecture ancré à la note sélectionnée (dans le Box transformé)
+                if (selectedNote.value?.id == note.id) {
+                    Surface(
+                        modifier = Modifier
+                            .offset { intOffset(note.position.x + 32.dp.toPx(), note.position.y) }
+                            .widthIn(max = 240.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        shadowElevation = 4.dp,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
+                    ) {
+                        Text(
+                            text = note.note,
+                            modifier = Modifier.padding(8.dp),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
 
