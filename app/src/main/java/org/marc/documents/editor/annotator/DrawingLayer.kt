@@ -47,14 +47,29 @@ fun DrawingLayer(
 ) {
     val density = LocalDensity.current
     var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    // Path incrémental : évite de reconstruire le path complet à chaque frame (O(n²))
+    val currentPath = remember { Path() }
 
     val strokeStyle = currentTool.strokeStyle()
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
 
+    // Paths mémosés pour les lassos existants — évite de les reconstruire à chaque redessin
+    val lassoPaths = remember(annotations.lassos) {
+        annotations.lassos.map { lasso ->
+            lasso.id to Path().apply {
+                if (lasso.points.size >= 3) {
+                    moveTo(lasso.points.first().x, lasso.points.first().y)
+                    lasso.points.drop(1).forEach { lineTo(it.x, it.y) }
+                    close()
+                }
+            }
+        }
+    }
+
     // ===== Canvas statique : strokes existants + lassos =====
     // Ne se redessine que quand `annotations` change (pas à chaque frame).
     Canvas(modifier = modifier.fillMaxSize()) {
-        drawLassos(annotations.lassos, selectedLassoId, density)
+        drawLassos(annotations.lassos, lassoPaths, selectedLassoId, density)
         drawStrokes(annotations.strokes, density)
     }
 
@@ -67,12 +82,15 @@ fun DrawingLayer(
                 var totalDragDist = 0f
                 detectDragGestures(
                     onDragStart = { offset ->
+                        currentPath.reset()
+                        currentPath.moveTo(offset.x, offset.y)
                         currentPoints = listOf(offset)
                         totalDragDist = 0f
                         onTextSelected(null)
                         onLassoSelected(null)
                     },
                     onDrag = { change, dragAmount ->
+                        currentPath.lineTo(change.position.x, change.position.y)
                         currentPoints = currentPoints + change.position
                         totalDragDist += hypot(dragAmount.x, dragAmount.y)
                     },
@@ -97,26 +115,26 @@ fun DrawingLayer(
                                     if (currentPoints.size >= 3) onLassoComplete(currentPoints)
                                 }
                                 else -> {
-                                    val path = Path().apply {
-                                        moveTo(currentPoints.first().x, currentPoints.first().y)
-                                        currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
-                                    }
-                                    onStrokeComplete(path, currentPoints.toList())
+                                    onStrokeComplete(currentPath, currentPoints.toList())
                                 }
                             }
                         }
                         currentPoints = emptyList()
+                        currentPath.reset()
                     },
-                    onDragCancel = { currentPoints = emptyList() }
+                    onDragCancel = {
+                        currentPoints = emptyList()
+                        currentPath.reset()
+                    }
                 )
             }
     ) {
-        // Lasso / sélection en cours
+        // Lasso / sélection en cours — utilise le Path incrémental (pas de reconstruction)
         if (strokeStyle == StrokeStyle.LASSO && currentPoints.size >= 2) {
-            val path = Path().apply {
-                if (currentTool == AnnotationTool.SELECT_RECT) {
-                    val start = currentPoints.first()
-                    val end = currentPoints.last()
+            if (currentTool == AnnotationTool.SELECT_RECT) {
+                val start = currentPoints.first()
+                val end = currentPoints.last()
+                val rectPath = Path().apply {
                     addRect(
                         androidx.compose.ui.geometry.Rect(
                             offset = Offset(minOf(start.x, end.x), minOf(start.y, end.y)),
@@ -126,51 +144,55 @@ fun DrawingLayer(
                             )
                         )
                     )
-                } else {
-                    moveTo(currentPoints.first().x, currentPoints.first().y)
-                    currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
                 }
-            }
-            drawPath(
-                path = path,
-                color = toolStyle.color,
-                style = Stroke(
-                    width = 1.5.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                        floatArrayOf(4f, 2f), 0f
+                drawPath(
+                    path = rectPath,
+                    color = toolStyle.color,
+                    style = Stroke(
+                        width = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                            floatArrayOf(4f, 2f), 0f
+                        )
                     )
                 )
-            )
+            } else {
+                drawPath(
+                    path = currentPath,
+                    color = toolStyle.color,
+                    style = Stroke(
+                        width = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                            floatArrayOf(4f, 2f), 0f
+                        )
+                    )
+                )
+            }
             return@Canvas
         }
 
         // Trait en cours UNIQUEMENT — pas de strokes existants ici
         if (currentPoints.size >= 2) {
-            val path = Path().apply {
-                moveTo(currentPoints.first().x, currentPoints.first().y)
-                currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
-            }
-            drawInProgressStroke(path, currentPoints, strokeStyle, toolStyle, strokeWidthPx, density)
+            drawInProgressStroke(currentPath, currentPoints, strokeStyle, toolStyle, strokeWidthPx, density)
         }
     }
 }
 
-/** Dessine les lassos existants (canvas statique). */
+/** Dessine les lassos existants (canvas statique) avec Paths pré-construits. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLassos(
     lassos: List<LassoAnnotation>,
+    lassoPaths: List<Pair<String, Path>>,
     selectedLassoId: String?,
     density: androidx.compose.ui.unit.Density
 ) {
     with(density) {
         lassos.forEach { lasso ->
             if (lasso.points.size >= 3) {
-                val path = Path().apply {
-                    moveTo(lasso.points.first().x, lasso.points.first().y)
-                    lasso.points.drop(1).forEach { lineTo(it.x, it.y) }
-                    close()
-                }
+                val path = lassoPaths.find { it.first == lasso.id }?.second
+                if (path == null) return@forEach
                 if (lasso.redacted) {
                     drawPath(path = path, color = Color.Black)
                 } else {
