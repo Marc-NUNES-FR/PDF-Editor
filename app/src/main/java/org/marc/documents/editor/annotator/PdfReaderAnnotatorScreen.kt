@@ -463,22 +463,33 @@ fun PdfReaderAnnotatorRoute(
         )
     }
 
-    // Panneau de style complet (icône 🎨)
+    // Panneau de style complet (icône 🎨) — panneau flottant non bloquant
+    // en bas de l'écran, ne masque pas le document comme un modal.
     if (showStylePanel && selectedTextAnn != null && activeTabForText != null) {
-        androidx.compose.material3.ModalBottomSheet(
-            onDismissRequest = { showStylePanel = false }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            TextStylePanel(
-                annotation = selectedTextAnn,
-                onDismiss = { showStylePanel = false },
-                onUpdate = { updated ->
-                    viewModel.updateTextAnnotation(
-                        tabId = activeTabForText.id,
-                        pageIndex = activeTabForText.currentPage,
-                        id = updated.id
-                    ) { updated }
-                }
-            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextStylePanel(
+                    annotation = selectedTextAnn,
+                    onDismiss = { showStylePanel = false },
+                    onUpdate = { updated ->
+                        viewModel.updateTextAnnotation(
+                            tabId = activeTabForText.id,
+                            pageIndex = activeTabForText.currentPage,
+                            id = updated.id
+                        ) { updated }
+                    }
+                )
+            }
         }
     }
 }

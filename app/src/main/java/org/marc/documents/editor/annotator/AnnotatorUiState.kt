@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -232,11 +233,14 @@ class AnnotatorViewModel : ViewModel() {
     private var appContext: Context? = null
 
     init {
-        // Sauvegarde automatique des annotations à chaque modification
+        // Sauvegarde automatique des annotations — DÉBOUNCÉE de 500 ms :
+        // pendant un drag/redimensionnement, pas d'écriture de fichier à chaque
+        // frame. Une seule sauvegarde après stabilisation.
         viewModelScope.launch {
             uiState
                 .map { it.annotationsByTab }
                 .distinctUntilChanged()
+                .debounce(500)
                 .collect { annotations ->
                     val ctx = appContext ?: return@collect
                     val uri = _uiState.value.activeTab?.uri ?: return@collect
