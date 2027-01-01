@@ -11,6 +11,8 @@ import androidx.compose.material.icons.outlined.Colorize
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +46,8 @@ fun FloatingContextToolbar(
     screenHeight: Int,
     onColor: () -> Unit = {},
     onTextSize: () -> Unit = {},
+    onStyle: () -> Unit = {},
+    onEdit: () -> Unit = {},
     onDuplicate: () -> Unit = {},
     onDelete: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -71,8 +75,8 @@ fun FloatingContextToolbar(
             ) {
                 when (selection.type) {
                     SelectionType.TEXT -> {
-                        FloatingToolButton(Icons.Outlined.FormatSize, "Taille") { onTextSize() }
-                        FloatingToolButton(Icons.Outlined.Colorize, "Couleur") { onColor() }
+                        FloatingToolButton(Icons.Outlined.Edit, "Modifier") { onEdit() }
+                        FloatingToolButton(Icons.Outlined.Palette, "Style") { onStyle() }
                         FloatingToolButton(Icons.Outlined.ContentCopy, "Dupliquer") { onDuplicate() }
                         FloatingToolButton(Icons.Outlined.DeleteOutline, "Supprimer") { onDelete() }
                     }
