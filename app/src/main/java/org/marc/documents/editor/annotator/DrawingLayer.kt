@@ -27,9 +27,11 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.hypot
 
 /**
- * Calque de dessin isolé : gère son propre état de trait en cours pour que
- * la latence ne recompose pas toute la page PDF à chaque point.
- * Compatible avec le zoom graphicsLayer du parent (coordonnées locales).
+ * Calque de dessin en DEUX Canvas pour une latence minimale :
+ * - Canvas statique : strokes existants + lassos (redessiné uniquement quand
+ *   les annotations changent, pas à chaque frame de dessin)
+ * - Canvas dynamique : trait en cours UNIQUEMENT (redessiné à chaque frame,
+ *   mais ne contient qu'un seul path → très léger)
  */
 @Composable
 fun DrawingLayer(
@@ -44,12 +46,20 @@ fun DrawingLayer(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    // État local : ne recompose QUE ce composable à chaque point, pas toute la page.
     var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
 
     val strokeStyle = currentTool.strokeStyle()
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
 
+    // ===== Canvas statique : strokes existants + lassos =====
+    // Ne se redessine que quand `annotations` change (pas à chaque frame).
+    Canvas(modifier = modifier.fillMaxSize()) {
+        drawLassos(annotations.lassos, selectedLassoId, density)
+        drawStrokes(annotations.strokes, density)
+    }
+
+    // ===== Canvas dynamique : trait en cours UNIQUEMENT =====
+    // Redessiné à chaque frame mais ne contient qu'un path → très léger.
     Canvas(
         modifier = modifier
             .fillMaxSize()
@@ -101,35 +111,6 @@ fun DrawingLayer(
                 )
             }
     ) {
-        // Lassos existants — tireté fin pour ne pas obstruer le document
-        annotations.lassos.forEach { lasso ->
-            if (lasso.points.size >= 3) {
-                val path = Path().apply {
-                    moveTo(lasso.points.first().x, lasso.points.first().y)
-                    lasso.points.drop(1).forEach { lineTo(it.x, it.y) }
-                    close()
-                }
-                if (lasso.redacted) {
-                    drawPath(path = path, color = Color.Black)
-                } else {
-                    val isSel = lasso.id == selectedLassoId
-                    drawPath(
-                        path = path,
-                        color = lasso.color.copy(alpha = if (isSel) 1f else 0.6f),
-                        style = Stroke(
-                            width = if (isSel) 2.dp.toPx() else 1.5.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                                floatArrayOf(4f, 2f), 0f
-                            )
-                        )
-                    )
-                    drawPath(path = path, color = lasso.color.copy(alpha = if (isSel) 0.08f else 0.04f))
-                }
-            }
-        }
-
         // Lasso / sélection en cours
         if (strokeStyle == StrokeStyle.LASSO && currentPoints.size >= 2) {
             val path = Path().apply {
@@ -162,130 +143,196 @@ fun DrawingLayer(
                     )
                 )
             )
+            return@Canvas
         }
 
-        drawIntoCanvas { composeCanvas ->
-            val c = composeCanvas.nativeCanvas
-            c.saveLayer(null, null, android.graphics.Canvas.ALL_SAVE_FLAG)
-
-            fun androidColor(color: Color): Int = android.graphics.Color.argb(
-                (color.alpha * 255).toInt(),
-                (color.red * 255).toInt(),
-                (color.green * 255).toInt(),
-                (color.blue * 255).toInt()
-            )
-
-            // Strokes normaux
-            annotations.strokes.filter { !it.isEraser }.forEach { stroke ->
-                val paint = android.graphics.Paint().apply {
-                    isAntiAlias = true
-                    style = android.graphics.Paint.Style.STROKE
-                    strokeWidth = stroke.strokeWidth
-                    strokeCap = android.graphics.Paint.Cap.ROUND
-                    strokeJoin = android.graphics.Paint.Join.ROUND
-                    color = androidColor(if (stroke.isHighlighter) stroke.color.copy(alpha = 0.4f) else stroke.color)
-                }
-                c.drawPath(stroke.path.asAndroidPath(), paint)
+        // Trait en cours UNIQUEMENT — pas de strokes existants ici
+        if (currentPoints.size >= 2) {
+            val path = Path().apply {
+                moveTo(currentPoints.first().x, currentPoints.first().y)
+                currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
             }
+            drawInProgressStroke(path, currentPoints, strokeStyle, toolStyle, strokeWidthPx, density)
+        }
+    }
+}
 
-            // Gommes : CLEAR dans le layer → révèle le PDF
-            annotations.strokes.filter { it.isEraser }.forEach { stroke ->
+/** Dessine les lassos existants (canvas statique). */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLassos(
+    lassos: List<LassoAnnotation>,
+    selectedLassoId: String?,
+    density: androidx.compose.ui.unit.Density
+) {
+    with(density) {
+        lassos.forEach { lasso ->
+            if (lasso.points.size >= 3) {
+                val path = Path().apply {
+                    moveTo(lasso.points.first().x, lasso.points.first().y)
+                    lasso.points.drop(1).forEach { lineTo(it.x, it.y) }
+                    close()
+                }
+                if (lasso.redacted) {
+                    drawPath(path = path, color = Color.Black)
+                } else {
+                    val isSel = lasso.id == selectedLassoId
+                    drawPath(
+                        path = path,
+                        color = lasso.color.copy(alpha = if (isSel) 1f else 0.6f),
+                        style = Stroke(
+                            width = if (isSel) 2.dp.toPx() else 1.5.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                                floatArrayOf(4f, 2f), 0f
+                            )
+                        )
+                    )
+                    drawPath(path = path, color = lasso.color.copy(alpha = if (isSel) 0.08f else 0.04f))
+                }
+            }
+        }
+    }
+}
+
+/** Dessine les strokes existants (canvas statique) avec vraie gomme. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStrokes(
+    strokes: List<StrokeAnnotation>,
+    density: androidx.compose.ui.unit.Density
+) {
+    drawIntoCanvas { composeCanvas ->
+        val c = composeCanvas.nativeCanvas
+        c.saveLayer(null, null, android.graphics.Canvas.ALL_SAVE_FLAG)
+
+        fun androidColor(color: Color): Int = android.graphics.Color.argb(
+            (color.alpha * 255).toInt(),
+            (color.red * 255).toInt(),
+            (color.green * 255).toInt(),
+            (color.blue * 255).toInt()
+        )
+
+        strokes.filter { !it.isEraser }.forEach { stroke ->
+            val paint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = stroke.strokeWidth
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                strokeJoin = android.graphics.Paint.Join.ROUND
+                color = androidColor(if (stroke.isHighlighter) stroke.color.copy(alpha = 0.4f) else stroke.color)
+            }
+            c.drawPath(stroke.path.asAndroidPath(), paint)
+        }
+        strokes.filter { it.isEraser }.forEach { stroke ->
+            val paint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = stroke.strokeWidth * 4
+                strokeCap = android.graphics.Paint.Cap.ROUND
+                strokeJoin = android.graphics.Paint.Join.ROUND
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            }
+            c.drawPath(stroke.path.asAndroidPath(), paint)
+        }
+        c.restore()
+    }
+}
+
+/** Dessine le trait en cours avec le style de l'outil actif. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInProgressStroke(
+    path: Path,
+    currentPoints: List<Offset>,
+    strokeStyle: StrokeStyle,
+    toolStyle: ToolStyle,
+    strokeWidthPx: Float,
+    density: androidx.compose.ui.unit.Density
+) {
+    drawIntoCanvas { composeCanvas ->
+        val c = composeCanvas.nativeCanvas
+        c.saveLayer(null, null, android.graphics.Canvas.ALL_SAVE_FLAG)
+
+        fun androidColor(color: Color): Int = android.graphics.Color.argb(
+            (color.alpha * 255).toInt(),
+            (color.red * 255).toInt(),
+            (color.green * 255).toInt(),
+            (color.blue * 255).toInt()
+        )
+
+        when (strokeStyle) {
+            StrokeStyle.ERASER -> {
                 val paint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     style = android.graphics.Paint.Style.STROKE
-                    strokeWidth = stroke.strokeWidth * 4
+                    strokeWidth = strokeWidthPx * 4
                     strokeCap = android.graphics.Paint.Cap.ROUND
                     strokeJoin = android.graphics.Paint.Join.ROUND
                     xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
                 }
-                c.drawPath(stroke.path.asAndroidPath(), paint)
+                c.drawPath(path.asAndroidPath(), paint)
             }
-
-            // Trait en cours
-            if (currentPoints.size >= 2) {
-                val path = Path().apply {
-                    moveTo(currentPoints.first().x, currentPoints.first().y)
-                    currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
+            StrokeStyle.HIGHLIGHT -> {
+                val paint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = strokeWidthPx * 3
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    strokeJoin = android.graphics.Paint.Join.ROUND
+                    color = androidColor(toolStyle.color.copy(alpha = 0.4f))
                 }
-                when (strokeStyle) {
-                    StrokeStyle.ERASER -> {
-                        val paint = android.graphics.Paint().apply {
-                            isAntiAlias = true
-                            style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = strokeWidthPx * 4
-                            strokeCap = android.graphics.Paint.Cap.ROUND
-                            strokeJoin = android.graphics.Paint.Join.ROUND
-                            xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-                        }
-                        c.drawPath(path.asAndroidPath(), paint)
-                    }
-                    StrokeStyle.HIGHLIGHT -> {
-                        val paint = android.graphics.Paint().apply {
-                            isAntiAlias = true
-                            style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = strokeWidthPx * 3
-                            strokeCap = android.graphics.Paint.Cap.ROUND
-                            strokeJoin = android.graphics.Paint.Join.ROUND
-                            color = androidColor(toolStyle.color.copy(alpha = 0.4f))
-                        }
-                        c.drawPath(path.asAndroidPath(), paint)
-                    }
-                    StrokeStyle.REDACT -> {
-                        val paint = android.graphics.Paint().apply {
-                            isAntiAlias = true
-                            style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = strokeWidthPx * 6
-                            strokeCap = android.graphics.Paint.Cap.SQUARE
-                            strokeJoin = android.graphics.Paint.Join.MITER
-                            color = android.graphics.Color.BLACK
-                        }
-                        c.drawPath(path.asAndroidPath(), paint)
-                    }
-                    StrokeStyle.MEASURE -> {
-                        val start = currentPoints.first()
-                        val end = currentPoints.last()
-                        val paint = android.graphics.Paint().apply {
-                            isAntiAlias = true
-                            style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = 2.dp.toPx()
-                            strokeCap = android.graphics.Paint.Cap.ROUND
-                            color = androidColor(toolStyle.color)
-                        }
-                        c.drawLine(start.x, start.y, end.x, end.y, paint)
-                        val dotPaint = android.graphics.Paint().apply {
-                            isAntiAlias = true
-                            color = androidColor(toolStyle.color)
-                        }
-                        c.drawCircle(start.x, start.y, 6.dp.toPx(), dotPaint)
-                        c.drawCircle(end.x, end.y, 6.dp.toPx(), dotPaint)
-                        val distancePx = hypot(end.x - start.x, end.y - start.y)
-                        val distanceDp = with(density) { distancePx.toDp() }
-                        val textPaint = android.graphics.Paint().apply {
-                            isAntiAlias = true
-                            color = androidColor(toolStyle.color)
-                            textSize = with(density) { 14.sp.toPx() }
-                        }
-                        c.drawText(
-                            "${distanceDp.value.toInt()} dp",
-                            (start.x + end.x) / 2f,
-                            (start.y + end.y) / 2f - 10.dp.toPx(),
-                            textPaint
-                        )
-                    }
-                    else -> {
-                        val paint = android.graphics.Paint().apply {
-                            isAntiAlias = true
-                            style = android.graphics.Paint.Style.STROKE
-                            strokeWidth = if (strokeStyle == StrokeStyle.UNDERLINE || strokeStyle == StrokeStyle.STRIKE) 2.dp.toPx() else strokeWidthPx
-                            strokeCap = android.graphics.Paint.Cap.ROUND
-                            strokeJoin = android.graphics.Paint.Join.ROUND
-                            color = androidColor(toolStyle.color)
-                        }
-                        c.drawPath(path.asAndroidPath(), paint)
-                    }
-                }
+                c.drawPath(path.asAndroidPath(), paint)
             }
-            c.restore()
+            StrokeStyle.REDACT -> {
+                val paint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = strokeWidthPx * 6
+                    strokeCap = android.graphics.Paint.Cap.SQUARE
+                    strokeJoin = android.graphics.Paint.Join.MITER
+                    color = android.graphics.Color.BLACK
+                }
+                c.drawPath(path.asAndroidPath(), paint)
+            }
+            StrokeStyle.MEASURE -> {
+                val start = currentPoints.first()
+                val end = currentPoints.last()
+                val paint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = 2.dp.toPx()
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    color = androidColor(toolStyle.color)
+                }
+                c.drawLine(start.x, start.y, end.x, end.y, paint)
+                val dotPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = androidColor(toolStyle.color)
+                }
+                c.drawCircle(start.x, start.y, 6.dp.toPx(), dotPaint)
+                c.drawCircle(end.x, end.y, 6.dp.toPx(), dotPaint)
+                val distancePx = hypot(end.x - start.x, end.y - start.y)
+                val distanceDp = with(density) { distancePx.toDp() }
+                val textPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = androidColor(toolStyle.color)
+                    textSize = with(density) { 14.sp.toPx() }
+                }
+                c.drawText(
+                    "${distanceDp.value.toInt()} dp",
+                    (start.x + end.x) / 2f,
+                    (start.y + end.y) / 2f - 10.dp.toPx(),
+                    textPaint
+                )
+            }
+            else -> {
+                val paint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    style = android.graphics.Paint.Style.STROKE
+                    strokeWidth = if (strokeStyle == StrokeStyle.UNDERLINE || strokeStyle == StrokeStyle.STRIKE) 2.dp.toPx() else strokeWidthPx
+                    strokeCap = android.graphics.Paint.Cap.ROUND
+                    strokeJoin = android.graphics.Paint.Join.ROUND
+                    color = androidColor(toolStyle.color)
+                }
+                c.drawPath(path.asAndroidPath(), paint)
+            }
         }
+        c.restore()
     }
 }
