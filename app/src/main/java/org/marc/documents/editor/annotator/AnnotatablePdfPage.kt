@@ -70,6 +70,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -316,12 +318,18 @@ fun AnnotatablePdfPage(
             // Zone de tap pour créer un nouveau texte/note — EN DESSOUS des textes
             // existants pour qu'ils puissent être cliqués en priorité.
             if (tapEnabled) {
+                val focusManager = LocalFocusManager.current
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(strokeStyle) {
+                        .pointerInput(strokeStyle, inlineTextPosition) {
                             detectTapGestures { tapOffset ->
-                                if (strokeStyle == StrokeStyle.TEXT) {
+                                if (inlineTextPosition != null) {
+                                    // Champ inline déjà ouvert : le tap ailleurs
+                                    // doit uniquement retirer le focus (click-away),
+                                    // pas créer une nouvelle zone de texte.
+                                    focusManager.clearFocus()
+                                } else if (strokeStyle == StrokeStyle.TEXT) {
                                     onTextRequest(tapOffset)
                                 } else {
                                     onNoteRequest(tapOffset)
@@ -678,7 +686,17 @@ fun AnnotatablePdfPage(
                         onValueChange = onInlineTextChange,
                         modifier = Modifier
                             .width(200.dp)
-                            .focusRequester(focusRequester),
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { focusState ->
+                                if (!focusState.isFocused) {
+                                    // Click-away : valider ou purger selon le contenu
+                                    if (inlineTextContent.isBlank()) {
+                                        onInlineTextCancel()
+                                    } else {
+                                        onInlineTextSave(inlineTextContent)
+                                    }
+                                }
+                            },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium,
                         colors = androidx.compose.material3.TextFieldDefaults.colors(
