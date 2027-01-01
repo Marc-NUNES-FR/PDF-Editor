@@ -148,6 +148,9 @@ fun AnnotatablePdfPage(
     var pageHeightPx by remember { mutableFloatStateOf(0f) }
     // Bucket de qualité : 1 = normal, 2 = zoomé, 4 = zoomé fort (cap pour éviter OOM)
     var qualityBucket by remember { mutableIntStateOf(1) }
+    // État local pour le drag de texte : évite de passer par le ViewModel à chaque frame
+    var draggingTextId by remember { mutableStateOf<String?>(null) }
+    var localDragOffset by remember { mutableStateOf(Offset.Zero) }
     val transformableState = rememberTransformableState { zoom, pan, _ ->
         scale = (zoom * scale).coerceIn(0.5f, 5f)
         // Limiter le pan pour que la page reste toujours visible à l'écran
@@ -333,7 +336,10 @@ fun AnnotatablePdfPage(
                         else -> androidx.compose.ui.text.style.TextAlign.Left
                     },
                     modifier = Modifier
-                        .offset { intOffset(textAnn.position.x, textAnn.position.y) }
+                        .offset {
+                            val dragOffset = if (draggingTextId == textAnn.id) localDragOffset else Offset.Zero
+                            intOffset(textAnn.position.x + dragOffset.x, textAnn.position.y + dragOffset.y)
+                        }
                         .graphicsLayer {
                             rotationZ = textAnn.rotationDegrees
                             alpha = textAnn.opacity
@@ -364,18 +370,24 @@ fun AnnotatablePdfPage(
                                 .clickable { }
                                 .pointerInput(textAnn.id) {
                                     var startPos = textAnn.position
-                                    var totalDrag = Offset.Zero
                                     detectDragGestures(
                                         onDragStart = {
                                             startPos = textAnn.position
-                                            totalDrag = Offset.Zero
+                                            draggingTextId = textAnn.id
+                                            localDragOffset = Offset.Zero
                                         },
                                         onDrag = { _, dragAmount ->
-                                            totalDrag += dragAmount
-                                            onTextMoved(textAnn.id, startPos + totalDrag)
+                                            localDragOffset += dragAmount
                                         },
-                                        onDragEnd = {},
-                                        onDragCancel = {}
+                                        onDragEnd = {
+                                            onTextMoved(textAnn.id, startPos + localDragOffset)
+                                            draggingTextId = null
+                                            localDragOffset = Offset.Zero
+                                        },
+                                        onDragCancel = {
+                                            draggingTextId = null
+                                            localDragOffset = Offset.Zero
+                                        }
                                     )
                                 }
                             else Modifier.clickable { onTextSelected(textAnn.id) }
