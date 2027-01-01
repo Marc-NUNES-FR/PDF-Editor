@@ -306,21 +306,24 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLassos(
                     drawPath(path = path, color = Color.Black)
                 } else {
                     val isSel = lasso.id == selectedLassoId
-                    // Fond semi-transparent bleu
+                    // Fond semi-transparent bleu (toujours visible)
                     drawPath(path = path, color = Color(0xFF2563EB).copy(alpha = if (isSel) 0.12f else 0.1f))
-                    // Contour en pointillés "marching ants"
-                    drawPath(
-                        path = path,
-                        color = Color(0xFF2563EB),
-                        style = Stroke(
-                            width = if (isSel) 2.dp.toPx() else 1.5.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                                floatArrayOf(15f, 15f), 0f
+                    // Contour pointillé "marching ants" : MASQUÉ quand sélectionné
+                    // (la Bounding Box solide dans AnnotatablePdfPage le remplace)
+                    if (!isSel) {
+                        drawPath(
+                            path = path,
+                            color = Color(0xFF2563EB),
+                            style = Stroke(
+                                width = 1.5.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                                    floatArrayOf(15f, 15f), 0f
+                                )
                             )
                         )
-                    )
+                    }
                 }
             }
         }

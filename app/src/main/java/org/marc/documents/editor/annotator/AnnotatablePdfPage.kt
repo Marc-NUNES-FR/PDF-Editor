@@ -133,6 +133,7 @@ fun AnnotatablePdfPage(
     onInlineTextChange: (String) -> Unit = {},
     onInlineTextSave: (String) -> Unit = {},
     onInlineTextCancel: () -> Unit = {},
+    editingTextId: String? = null,
     interactionsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -332,6 +333,8 @@ fun AnnotatablePdfPage(
 
             // Annotations texte existantes : tap pour sélectionner, drag pour déplacer
             annotations.texts.forEach { textAnn ->
+                // Masquer le texte en cours d'édition inline (affiché par le BasicTextField)
+                if (textAnn.id == editingTextId) return@forEach
                 val isSelected = textAnn.id == selectedTextId
                 Text(
                     text = textAnn.text,
