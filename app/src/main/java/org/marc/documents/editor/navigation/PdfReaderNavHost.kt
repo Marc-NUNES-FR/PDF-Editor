@@ -12,7 +12,6 @@ import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import org.marc.documents.editor.PendingOpenFile
 import org.marc.documents.editor.annotator.AnnotatorViewModel
 import org.marc.documents.editor.annotator.PdfReaderAnnotatorRoute
 import org.marc.documents.editor.files.FileManagerScreen
@@ -53,7 +52,10 @@ object AppRoutes {
 }
 
 @Composable
-fun PdfReaderApp() {
+fun PdfReaderApp(
+    pendingOpenUri: Uri? = null,
+    onPendingOpenUriConsumed: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val context = LocalContext.current
 
@@ -65,10 +67,10 @@ fun PdfReaderApp() {
     val settingsVm: SettingsViewModel = viewModel()
 
     // Ouvre un PDF passé via « Ouvrir avec » (ACTION_VIEW)
-    LaunchedEffect(PendingOpenFile.uri) {
-        PendingOpenFile.uri?.let { uri ->
+    LaunchedEffect(pendingOpenUri) {
+        pendingOpenUri?.let { uri ->
             annotatorVm.openDocument(context, uri)
-            PendingOpenFile.uri = null
+            onPendingOpenUriConsumed()
             navController.navigate(AppRoutes.READER)
         }
     }
