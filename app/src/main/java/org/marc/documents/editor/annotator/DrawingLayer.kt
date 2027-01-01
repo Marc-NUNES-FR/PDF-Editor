@@ -57,6 +57,8 @@ fun DrawingLayer(
     resizingLassoId: String? = null,
     localLassoResizeScale: Float = 1f,
     lassoResizeCenter: Offset = Offset.Zero,
+    // Rects des zones de texte pour le snapping du surligneur
+    textRects: List<androidx.compose.ui.geometry.Rect> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -71,6 +73,8 @@ fun DrawingLayer(
     var pointCount by remember { mutableIntStateOf(0) }
     // Buffer des points pour la callback finale (alloué une seule fois en fin de tracé)
     val pointsBuffer = remember { mutableListOf<Offset>() }
+    // Rects de texte touchés pendant le surlignage snappé (HIGHLIGHTER)
+    var currentHighlightRects by remember { mutableStateOf<List<androidx.compose.ui.geometry.Rect>>(emptyList()) }
 
     val strokeStyle = currentTool.strokeStyle()
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
@@ -123,9 +127,12 @@ fun DrawingLayer(
                     val activeId = down.id
                     var totalDist = 0f
                     val isRect = currentTool == AnnotationTool.SELECT_RECT
+                    val isHighlighter = currentTool == AnnotationTool.HIGHLIGHTER
 
                     // Démarrer le tracé
-                    if (!isRect) {
+                    if (isHighlighter) {
+                        currentHighlightRects = emptyList()
+                    } else if (!isRect) {
                         currentPath.reset()
                         currentPath.moveTo(down.position.x, down.position.y)
                         pointsBuffer.clear()
@@ -155,7 +162,25 @@ fun DrawingLayer(
 
                         if (change.pressed) {
                             val dragAmount = change.position - change.previousPosition
-                            if (!isRect) {
+                            if (isHighlighter) {
+                                // Snapping : fingerRect autour du doigt, test overlaps
+                                val fingerRadius = 20f
+                                val fingerRect = androidx.compose.ui.geometry.Rect(
+                                    left = change.position.x - fingerRadius,
+                                    top = change.position.y - fingerRadius,
+                                    right = change.position.x + fingerRadius,
+                                    bottom = change.position.y + fingerRadius
+                                )
+                                val touched = textRects.filter { fingerRect.overlaps(it) }
+                                if (touched.isNotEmpty()) {
+                                    val merged = (currentHighlightRects + touched)
+                                        .distinctBy { "${it.left},${it.top},${it.right},${it.bottom}" }
+                                    if (merged != currentHighlightRects) {
+                                        currentHighlightRects = merged
+                                        drawTrigger++
+                                    }
+                                }
+                            } else if (!isRect) {
                                 currentPath.lineTo(change.position.x, change.position.y)
                                 pointsBuffer.add(change.position)
                             }
@@ -170,7 +195,7 @@ fun DrawingLayer(
                         }
                     }
 
-                    if (!cancelled && pointCount >= 2 && totalDist >= 10f) {
+                    if (!cancelled && ((isHighlighter && currentHighlightRects.isNotEmpty()) || (pointCount >= 2 && totalDist >= 10f))) {
                         when (currentTool) {
                             AnnotationTool.SELECT_RECT -> {
                                 val end = currentPoint
@@ -185,6 +210,17 @@ fun DrawingLayer(
                             AnnotationTool.LASSO -> {
                                 if (pointCount >= 3) onLassoComplete(pointsBuffer.toList())
                             }
+                            AnnotationTool.HIGHLIGHTER -> {
+                                // Construire un Path union des Rects touchés
+                                if (currentHighlightRects.isNotEmpty()) {
+                                    val hlPath = Path().apply {
+                                        currentHighlightRects.forEach { r ->
+                                            addRect(r)
+                                        }
+                                    }
+                                    onStrokeComplete(hlPath, currentHighlightRects.map { Offset(it.center.x, it.center.y) })
+                                }
+                            }
                             else -> {
                                 onStrokeComplete(currentPath, pointsBuffer.toList())
                             }
@@ -198,12 +234,26 @@ fun DrawingLayer(
                     currentPath.reset()
                     pointCount = 0
                     pointsBuffer.clear()
+                    currentHighlightRects = emptyList()
                     drawTrigger++
                 }
             }
     ) {
         // Lire drawTrigger pour que Compose track ce state et redessine à chaque frame
         val trigger = drawTrigger
+
+        // Surlignage snappé : Rects de texte touchés, dessinés avec Multiply
+        // pour foncer le texte en dessous au lieu de le masquer
+        if (currentHighlightRects.isNotEmpty()) {
+            currentHighlightRects.forEach { rect ->
+                drawRect(
+                    color = toolStyle.color.copy(alpha = 0.4f),
+                    topLeft = Offset(rect.left, rect.top),
+                    size = androidx.compose.ui.geometry.Size(rect.width, rect.height),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.Multiply
+                )
+            }
+        }
 
         // Lasso / sélection en cours
         if (strokeStyle == StrokeStyle.LASSO && pointCount >= 2) {
@@ -354,6 +404,10 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStrokes(
                 strokeCap = android.graphics.Paint.Cap.ROUND
                 strokeJoin = android.graphics.Paint.Join.ROUND
                 color = androidColor(if (stroke.isHighlighter) stroke.color.copy(alpha = 0.4f) else stroke.color)
+                // Highlighter : mode Multiply pour foncer le texte en dessous
+                if (stroke.isHighlighter) {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+                }
             }
             c.drawPath(stroke.path.asAndroidPath(), paint)
         }

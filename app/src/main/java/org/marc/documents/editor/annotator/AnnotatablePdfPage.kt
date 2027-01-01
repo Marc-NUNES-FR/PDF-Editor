@@ -598,6 +598,34 @@ fun AnnotatablePdfPage(
                 }
             }
 
+            // Rects des zones de texte pour le snapping du surligneur
+            // (mesure de chaque TextAnnotation avec TextMeasurer)
+            val textRects = remember(annotations.texts) {
+                annotations.texts.map { ann ->
+                    val layout = textMeasurer.measure(
+                        text = ann.text,
+                        style = androidx.compose.ui.text.TextStyle(
+                            fontSize = ann.textSizeSp.sp,
+                            fontFamily = when (ann.fontFamily) {
+                                "Serif" -> androidx.compose.ui.text.font.FontFamily.Serif
+                                "Monospace" -> androidx.compose.ui.text.font.FontFamily.Monospace
+                                else -> androidx.compose.ui.text.font.FontFamily.Default
+                            },
+                            fontWeight = if (ann.bold) androidx.compose.ui.text.font.FontWeight.Bold
+                            else androidx.compose.ui.text.font.FontWeight.Normal,
+                            fontStyle = if (ann.italic) androidx.compose.ui.text.font.FontStyle.Italic
+                            else androidx.compose.ui.text.font.FontStyle.Normal
+                        )
+                    )
+                    androidx.compose.ui.geometry.Rect(
+                        left = ann.position.x,
+                        top = ann.position.y,
+                        right = ann.position.x + layout.size.width,
+                        bottom = ann.position.y + layout.size.height
+                    )
+                }
+            }
+
             // Calque de dessin isolé (DrawingLayer) — état local pour la fluidité
             if (isDrawingTool || annotations.strokes.isNotEmpty() || annotations.lassos.isNotEmpty()) {
                 // Centre de redimensionnement du lasso en cours (centre de son bbox)
@@ -624,7 +652,8 @@ fun AnnotatablePdfPage(
                     localLassoDragOffset = localLassoDragOffset,
                     resizingLassoId = resizingLassoId,
                     localLassoResizeScale = localLassoResizeScale,
-                    lassoResizeCenter = resizingLassoCenter
+                    lassoResizeCenter = resizingLassoCenter,
+                    textRects = textRects
                 )
             }
 
