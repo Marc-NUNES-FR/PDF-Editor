@@ -3,10 +3,12 @@ package org.marc.documents.editor.annotator
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +34,12 @@ import kotlin.math.hypot
  *   les annotations changent, pas à chaque frame de dessin)
  * - Canvas dynamique : trait en cours UNIQUEMENT (redessiné à chaque frame,
  *   mais ne contient qu'un seul path → très léger)
+ *
+ * Optimisations :
+ * - Path incrémental : lineTo() à chaque frame, pas de reconstruction O(n²)
+ * - drawTrigger (Int) : trigger de redessin sans allocation de liste
+ * - Filtre d'outil : NOTE/TEXT ne capturent pas les drags (laissent passer les taps)
+ * - Multi-touch : un 2e doigt annule le tracé (laisse le zoom au parent)
  */
 @Composable
 fun DrawingLayer(
@@ -46,9 +54,17 @@ fun DrawingLayer(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
-    // Path incrémental : évite de reconstruire le path complet à chaque frame (O(n²))
+
+    // Path incrémental : mis à jour via lineTo(), jamais reconstruit
     val currentPath = remember { Path() }
+    // Trigger de redessin : incrémente à chaque frame, évite d'allouer des listes
+    var drawTrigger by remember { mutableIntStateOf(0) }
+    // Points clés pour SELECT_RECT et MEASURE (pas de liste complète)
+    var startPoint by remember { mutableStateOf(Offset.Zero) }
+    var currentPoint by remember { mutableStateOf(Offset.Zero) }
+    var pointCount by remember { mutableIntStateOf(0) }
+    // Buffer des points pour la callback finale (alloué une seule fois en fin de tracé)
+    val pointsBuffer = remember { mutableListOf<Offset>() }
 
     val strokeStyle = currentTool.strokeStyle()
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
@@ -67,73 +83,118 @@ fun DrawingLayer(
     }
 
     // ===== Canvas statique : strokes existants + lassos =====
-    // Ne se redessine que quand `annotations` change (pas à chaque frame).
     Canvas(modifier = modifier.fillMaxSize()) {
         drawLassos(annotations.lassos, lassoPaths, selectedLassoId, density)
         drawStrokes(annotations.strokes, density)
     }
 
     // ===== Canvas dynamique : trait en cours UNIQUEMENT =====
-    // Redessiné à chaque frame mais ne contient qu'un path → très léger.
     Canvas(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(currentTool) {
-                var totalDragDist = 0f
-                detectDragGestures(
-                    onDragStart = { offset ->
-                        currentPath.reset()
-                        currentPath.moveTo(offset.x, offset.y)
-                        currentPoints = listOf(offset)
-                        totalDragDist = 0f
-                        onTextSelected(null)
-                        onLassoSelected(null)
-                    },
-                    onDrag = { change, dragAmount ->
-                        currentPath.lineTo(change.position.x, change.position.y)
-                        currentPoints = currentPoints + change.position
-                        totalDragDist += hypot(dragAmount.x, dragAmount.y)
-                    },
-                    onDragEnd = {
-                        if (totalDragDist < 10f) {
-                            onTextSelected(null)
-                            onLassoSelected(null)
-                        } else if (currentPoints.size >= 2) {
-                            when (currentTool) {
-                                AnnotationTool.SELECT_RECT -> {
-                                    val start = currentPoints.first()
-                                    val end = currentPoints.last()
-                                    val rect = listOf(
-                                        start,
-                                        Offset(end.x, start.y),
-                                        end,
-                                        Offset(start.x, end.y)
-                                    )
-                                    onLassoComplete(rect)
-                                }
-                                AnnotationTool.LASSO -> {
-                                    if (currentPoints.size >= 3) onLassoComplete(currentPoints)
-                                }
-                                else -> {
-                                    onStrokeComplete(currentPath, currentPoints.toList())
-                                }
+                val ss = currentTool.strokeStyle()
+                // Outils d'interaction (tap pour texte/note) : ne pas capturer les drags,
+                // laisser passer les événements à la zone de tap en dessous.
+                if (ss == StrokeStyle.NOTE || ss == StrokeStyle.TEXT) return@pointerInput
+
+                awaitEachGesture {
+                    // Attendre le premier event avec un pointer pressé
+                    var firstDown: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                    while (firstDown == null) {
+                        val event = awaitPointerEvent()
+                        firstDown = event.changes.firstOrNull { it.pressed }
+                        if (firstDown == null) continue
+                        // Multi-touch dès le départ → laisser le zoom au parent
+                        if (event.changes.count { it.pressed } > 1) return@awaitEachGesture
+                    }
+
+                    val down = firstDown!!
+                    val activeId = down.id
+                    var totalDist = 0f
+
+                    // Démarrer le tracé
+                    currentPath.reset()
+                    currentPath.moveTo(down.position.x, down.position.y)
+                    startPoint = down.position
+                    currentPoint = down.position
+                    pointCount = 1
+                    pointsBuffer.clear()
+                    pointsBuffer.add(down.position)
+                    drawTrigger++
+                    onTextSelected(null)
+                    onLassoSelected(null)
+                    down.consume()
+
+                    var cancelled = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressedChanges = event.changes.filter { it.pressed }
+
+                        // Un 2e doigt arrive en cours de tracé → annuler (zoom)
+                        if (pressedChanges.size > 1) {
+                            cancelled = true
+                            break
+                        }
+
+                        val change = event.changes.firstOrNull { it.id == activeId }
+                        if (change == null) break
+
+                        if (change.pressed) {
+                            val dragAmount = change.position - change.previousPosition
+                            currentPath.lineTo(change.position.x, change.position.y)
+                            currentPoint = change.position
+                            pointCount++
+                            pointsBuffer.add(change.position)
+                            totalDist += hypot(dragAmount.x, dragAmount.y)
+                            drawTrigger++
+                            change.consume()
+                        } else {
+                            // Pointer relâché → finir le tracé
+                            break
+                        }
+                    }
+
+                    if (!cancelled && pointCount >= 2 && totalDist >= 10f) {
+                        when (currentTool) {
+                            AnnotationTool.SELECT_RECT -> {
+                                val end = currentPoint
+                                val rect = listOf(
+                                    startPoint,
+                                    Offset(end.x, startPoint.y),
+                                    end,
+                                    Offset(startPoint.x, end.y)
+                                )
+                                onLassoComplete(rect)
+                            }
+                            AnnotationTool.LASSO -> {
+                                if (pointCount >= 3) onLassoComplete(pointsBuffer.toList())
+                            }
+                            else -> {
+                                onStrokeComplete(currentPath, pointsBuffer.toList())
                             }
                         }
-                        currentPoints = emptyList()
-                        currentPath.reset()
-                    },
-                    onDragCancel = {
-                        currentPoints = emptyList()
-                        currentPath.reset()
+                    } else if (!cancelled && totalDist < 10f) {
+                        onTextSelected(null)
+                        onLassoSelected(null)
                     }
-                )
+
+                    // Reset
+                    currentPath.reset()
+                    pointCount = 0
+                    pointsBuffer.clear()
+                    drawTrigger++
+                }
             }
     ) {
-        // Lasso / sélection en cours — utilise le Path incrémental (pas de reconstruction)
-        if (strokeStyle == StrokeStyle.LASSO && currentPoints.size >= 2) {
+        // Lire drawTrigger pour que Compose track ce state et redessine à chaque frame
+        val trigger = drawTrigger
+
+        // Lasso / sélection en cours
+        if (strokeStyle == StrokeStyle.LASSO && pointCount >= 2) {
             if (currentTool == AnnotationTool.SELECT_RECT) {
-                val start = currentPoints.first()
-                val end = currentPoints.last()
+                val start = startPoint
+                val end = currentPoint
                 val rectPath = Path().apply {
                     addRect(
                         androidx.compose.ui.geometry.Rect(
@@ -175,8 +236,8 @@ fun DrawingLayer(
         }
 
         // Trait en cours UNIQUEMENT — pas de strokes existants ici
-        if (currentPoints.size >= 2) {
-            drawInProgressStroke(currentPath, currentPoints, strokeStyle, toolStyle, strokeWidthPx, density)
+        if (pointCount >= 2) {
+            drawInProgressStroke(currentPath, startPoint, currentPoint, strokeStyle, toolStyle, strokeWidthPx, density)
         }
     }
 }
@@ -261,7 +322,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStrokes(
 /** Dessine le trait en cours avec le style de l'outil actif. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInProgressStroke(
     path: Path,
-    currentPoints: List<Offset>,
+    startPoint: Offset,
+    currentPoint: Offset,
     strokeStyle: StrokeStyle,
     toolStyle: ToolStyle,
     strokeWidthPx: Float,
@@ -313,8 +375,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInProgressStrok
                 c.drawPath(path.asAndroidPath(), paint)
             }
             StrokeStyle.MEASURE -> {
-                val start = currentPoints.first()
-                val end = currentPoints.last()
                 val paint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     style = android.graphics.Paint.Style.STROKE
@@ -322,14 +382,14 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInProgressStrok
                     strokeCap = android.graphics.Paint.Cap.ROUND
                     color = androidColor(toolStyle.color)
                 }
-                c.drawLine(start.x, start.y, end.x, end.y, paint)
+                c.drawLine(startPoint.x, startPoint.y, currentPoint.x, currentPoint.y, paint)
                 val dotPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = androidColor(toolStyle.color)
                 }
-                c.drawCircle(start.x, start.y, 6.dp.toPx(), dotPaint)
-                c.drawCircle(end.x, end.y, 6.dp.toPx(), dotPaint)
-                val distancePx = hypot(end.x - start.x, end.y - start.y)
+                c.drawCircle(startPoint.x, startPoint.y, 6.dp.toPx(), dotPaint)
+                c.drawCircle(currentPoint.x, currentPoint.y, 6.dp.toPx(), dotPaint)
+                val distancePx = hypot(currentPoint.x - startPoint.x, currentPoint.y - startPoint.y)
                 val distanceDp = with(density) { distancePx.toDp() }
                 val textPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
@@ -338,8 +398,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawInProgressStrok
                 }
                 c.drawText(
                     "${distanceDp.value.toInt()} dp",
-                    (start.x + end.x) / 2f,
-                    (start.y + end.y) / 2f - 10.dp.toPx(),
+                    (startPoint.x + currentPoint.x) / 2f,
+                    (startPoint.y + currentPoint.y) / 2f - 10.dp.toPx(),
                     textPaint
                 )
             }
