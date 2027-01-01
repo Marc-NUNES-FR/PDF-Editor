@@ -76,6 +76,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.math.max
@@ -163,8 +164,13 @@ fun AnnotatablePdfPage(
         offsetY = (offsetY + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
     }
 
-    // Mettre à jour le bucket de qualité selon le niveau de zoom
+    // Mettre à jour le bucket de qualité selon le niveau de zoom.
+    // Debounce de 300ms : le LaunchedEffect est annulé à chaque changement de
+    // scale, donc le delay ne completions que quand le zoom est stable.
+    // Pendant le pinch, le bitmap existant est étiré par graphicsLayer (fluide),
+    // puis re-rendu en HD une fois le geste terminé.
     LaunchedEffect(scale) {
+        delay(300)
         val newBucket = when {
             scale >= 3f -> 4
             scale >= 1.5f -> 2
