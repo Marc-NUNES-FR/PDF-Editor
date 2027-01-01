@@ -28,8 +28,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class ReaderMode(val label: String) {
@@ -88,7 +91,9 @@ data class StrokeAnnotation(
     val color: Color,
     val strokeWidth: Float,
     val isHighlighter: Boolean = false,
-    val isEraser: Boolean = false
+    val isEraser: Boolean = false,
+    /** Points du trait en coordonnées page — pour la persistance JSON */
+    val points: List<Offset> = emptyList()
 )
 
 /** Une annotation texte placée sur une page. */
@@ -224,7 +229,28 @@ class AnnotatorViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(AnnotatorUiState())
     val uiState: StateFlow<AnnotatorUiState> = _uiState.asStateFlow()
 
+    private var appContext: Context? = null
+
+    init {
+        // Sauvegarde automatique des annotations à chaque modification
+        viewModelScope.launch {
+            uiState
+                .map { it.annotationsByTab }
+                .distinctUntilChanged()
+                .collect { annotations ->
+                    val ctx = appContext ?: return@collect
+                    val uri = _uiState.value.activeTab?.uri ?: return@collect
+                    if (annotations.isNotEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            saveAnnotations(ctx, uri, annotations)
+                        }
+                    }
+                }
+        }
+    }
+
     fun openDocument(context: Context, uri: Uri) {
+        appContext = context.applicationContext
         val existing = _uiState.value.tabs.firstOrNull { it.uri == uri }
         if (existing != null) {
             _uiState.update { it.copy(activeTabId = existing.id) }
@@ -234,6 +260,7 @@ class AnnotatorViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             val name = resolveDisplayName(context, uri)
             val pageCount = countPdfPages(context, uri)
+            val savedAnnotations = loadAnnotations(context, uri)
             val newTab = DocumentTab(
                 uri = uri,
                 displayName = name,
@@ -244,7 +271,8 @@ class AnnotatorViewModel : ViewModel() {
             _uiState.update { state ->
                 state.copy(
                     tabs = state.tabs + newTab,
-                    activeTabId = newTab.id
+                    activeTabId = newTab.id,
+                    annotationsByTab = state.annotationsByTab + (newTab.id to savedAnnotations)
                 )
             }
         }

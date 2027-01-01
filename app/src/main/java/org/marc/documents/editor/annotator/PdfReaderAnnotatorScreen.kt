@@ -255,7 +255,7 @@ fun PdfReaderAnnotatorRoute(
                         currentTool = state.selectedTool,
                         toolStyle = state.toolStyle,
                         selectedTextId = state.selectedTextAnnotationId,
-                        onStrokeComplete = { path ->
+                        onStrokeComplete = { path, points ->
                             val isEraser = state.selectedTool == AnnotationTool.ERASER
                             val isHighlighter = state.selectedTool == AnnotationTool.HIGHLIGHTER
                             viewModel.addStroke(
@@ -266,7 +266,8 @@ fun PdfReaderAnnotatorRoute(
                                     color = state.toolStyle.color,
                                     strokeWidth = with(density) { state.toolStyle.strokeWidthDp.dp.toPx() },
                                     isHighlighter = isHighlighter,
-                                    isEraser = isEraser
+                                    isEraser = isEraser,
+                                    points = points
                                 )
                             )
                         },

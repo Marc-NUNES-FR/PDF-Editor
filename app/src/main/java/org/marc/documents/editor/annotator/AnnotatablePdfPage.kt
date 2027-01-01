@@ -109,7 +109,7 @@ fun AnnotatablePdfPage(
     currentTool: AnnotationTool,
     toolStyle: ToolStyle,
     selectedTextId: String? = null,
-    onStrokeComplete: (Path) -> Unit,
+    onStrokeComplete: (Path, List<Offset>) -> Unit,
     onTextRequest: (Offset) -> Unit,
     onNoteRequest: (Offset) -> Unit = {},
     onTextSelected: (String?) -> Unit = {},
@@ -594,7 +594,7 @@ fun AnnotatablePdfPage(
                                                     moveTo(currentPoints.first().x, currentPoints.first().y)
                                                     currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
                                                 }
-                                                onStrokeComplete(path)
+                                                onStrokeComplete(path, currentPoints.toList())
                                             }
                                         }
                                     }

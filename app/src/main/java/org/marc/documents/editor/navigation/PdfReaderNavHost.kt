@@ -2,6 +2,8 @@ package org.marc.documents.editor.navigation
 
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -16,7 +18,9 @@ import org.marc.documents.editor.files.FileManagerViewModel
 import org.marc.documents.editor.files.FileKind
 import org.marc.documents.editor.files.ManagedDocumentItem
 import org.marc.documents.editor.files.resolveFileKind
+import org.marc.documents.editor.fillandsign.FillAndSignScreen
 import org.marc.documents.editor.search.PdfSearchScreen
+import org.marc.documents.editor.scanner.DocumentScannerRoute
 import org.marc.documents.editor.search.PdfSearchViewModel
 import org.marc.documents.editor.settings.SettingsScreen
 import org.marc.documents.editor.settings.SettingsViewModel
@@ -39,6 +43,8 @@ object AppRoutes {
     const val TOOLBOX = "toolbox"
     const val SETTINGS = "settings"
     const val GENERIC_VIEWER = "generic_viewer"
+    const val SCANNER = "scanner"
+    const val FILL_SIGN = "fill_sign"
 }
 
 @Composable
@@ -83,8 +89,8 @@ fun PdfReaderApp() {
                     }
                 },
                 onOpenToolbox = { navController.navigate(AppRoutes.TOOLBOX) },
-                onOpenScanner = { /* TODO: scanner */ },
-                onOpenSign = { /* TODO: sign */ }
+                onOpenScanner = { navController.navigate(AppRoutes.SCANNER) },
+                onOpenSign = { navController.navigate(AppRoutes.FILL_SIGN) }
             )
         }
 
@@ -137,7 +143,17 @@ fun PdfReaderApp() {
             ToolboxScreen(
                 viewModel = toolboxVm,
                 onNavigateBack = { navController.popBackStack() },
-                onLaunchTool = { /* Déclencher le worker PDF ou le sélecteur de document */ }
+                onLaunchTool = { tool ->
+                    when (tool.id) {
+                        "sign" -> navController.navigate(AppRoutes.FILL_SIGN)
+                        "ocr" -> navController.navigate(AppRoutes.SCANNER)
+                        else -> android.widget.Toast.makeText(
+                            context,
+                            "${tool.title} — bientôt disponible",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             )
         }
 
@@ -146,6 +162,31 @@ fun PdfReaderApp() {
                 viewModel = settingsVm,
                 onNavigateBack = { navController.popBackStack() }
             )
+        }
+
+        composable(AppRoutes.SCANNER) {
+            DocumentScannerRoute(
+                onNavigateBack = { navController.popBackStack() },
+                onPdfScanned = { uri ->
+                    annotatorVm.openDocument(context, uri)
+                    navController.navigate(AppRoutes.READER) {
+                        popUpTo(AppRoutes.FILES)
+                    }
+                }
+            )
+        }
+
+        composable(AppRoutes.FILL_SIGN) {
+            val state by annotatorVm.uiState.collectAsState()
+            val uri = state.activeTab?.uri
+            if (uri != null) {
+                FillAndSignScreen(
+                    uri = uri,
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            } else {
+                navController.popBackStack()
+            }
         }
     }
 }
