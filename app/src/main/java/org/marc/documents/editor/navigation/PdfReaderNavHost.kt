@@ -104,7 +104,12 @@ fun PdfReaderApp() {
                 viewModel = annotatorVm,
                 onBackToFiles = { navController.popBackStack() },
                 onOpenThumbnails = { totalPages ->
-                    thumbnailsVm.loadPageCount(totalPages)
+                    val uri = annotatorVm.uiState.value.activeTab?.uri
+                    if (uri != null) {
+                        thumbnailsVm.loadDocument(uri, totalPages)
+                    } else {
+                        thumbnailsVm.loadPageCount(totalPages)
+                    }
                     navController.navigate(AppRoutes.THUMBNAILS)
                 },
                 onOpenSearch = { navController.navigate(AppRoutes.SEARCH) },

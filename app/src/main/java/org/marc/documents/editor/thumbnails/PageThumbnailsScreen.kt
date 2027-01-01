@@ -1,6 +1,11 @@
 package org.marc.documents.editor.thumbnails
 
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -13,12 +18,88 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+/** Cache en mémoire des miniatures rendues. */
+private val thumbnailCache = mutableMapOf<String, Bitmap?>()
+
+@Composable
+private fun PageThumbnailImage(
+    uri: Uri,
+    pageIndex: Int,
+    rotationDegrees: Int,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val cacheKey = "$uri#$pageIndex"
+    var bitmap by remember(cacheKey) { mutableStateOf(thumbnailCache[cacheKey]) }
+
+    LaunchedEffect(cacheKey) {
+        if (bitmap == null && !thumbnailCache.containsKey(cacheKey)) {
+            bitmap = withContext(Dispatchers.IO) {
+                var pfd: ParcelFileDescriptor? = null
+                try {
+                    pfd = context.contentResolver.openFileDescriptor(uri, "r")
+                    if (pfd == null) { thumbnailCache[cacheKey] = null; return@withContext null }
+                    val renderer = PdfRenderer(pfd)
+                    try {
+                        if (pageIndex >= renderer.pageCount) { thumbnailCache[cacheKey] = null; return@withContext null }
+                        val page = renderer.openPage(pageIndex)
+                        try {
+                            val maxDim = 400
+                            val scale = minOf(1f, maxDim.toFloat() / page.width, maxDim.toFloat() / page.height)
+                            val bmp = Bitmap.createBitmap(
+                                (page.width * scale).toInt().coerceAtLeast(1),
+                                (page.height * scale).toInt().coerceAtLeast(1),
+                                Bitmap.Config.ARGB_8888
+                            )
+                            val matrix = android.graphics.Matrix().apply { postScale(scale, scale) }
+                            page.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            thumbnailCache[cacheKey] = bmp
+                            bmp
+                        } finally { page.close() }
+                    } finally { renderer.close() }
+                } catch (_: Exception) {
+                    thumbnailCache[cacheKey] = null
+                    null
+                } finally {
+                    try { pfd?.close() } catch (_: IOException) {}
+                }
+            }
+        }
+    }
+
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!.asImageBitmap(),
+            contentDescription = "Page ${pageIndex + 1}",
+            modifier = modifier.graphicsLayer { rotationZ = rotationDegrees.toFloat() },
+            contentScale = ContentScale.Fit
+        )
+    } else {
+        Box(
+            modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLow),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,13 +159,24 @@ fun PageThumbnailsScreen(
                             verticalArrangement = Arrangement.SpaceBetween,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .graphicsLayer { rotationZ = page.rotationDegrees.toFloat() }
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                            )
+                            val uri = state.documentUri
+                            if (uri != null) {
+                                PageThumbnailImage(
+                                    uri = uri,
+                                    pageIndex = page.pageIndex,
+                                    rotationDegrees = page.rotationDegrees,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                )
+                            }
                             Text("Page ${index + 1}", style = MaterialTheme.typography.labelSmall)
                         }
                     }

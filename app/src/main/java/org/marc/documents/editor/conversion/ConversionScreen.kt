@@ -181,8 +181,15 @@ private fun convertToJpg(context: Context, uri: Uri, onProgress: (Float) -> Unit
             for (i in 0 until r.pageCount) {
                 val page = r.openPage(i)
                 page.use { p ->
-                    val bmp = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888)
-                    p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    // Rendre à ~200 DPI pour des images de qualité
+                    val scale = 200f / 72f
+                    val bmp = Bitmap.createBitmap(
+                        (p.width * scale).toInt().coerceAtLeast(1),
+                        (p.height * scale).toInt().coerceAtLeast(1),
+                        Bitmap.Config.ARGB_8888
+                    )
+                    val matrix = android.graphics.Matrix().apply { postScale(scale, scale) }
+                    p.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     val stream = java.io.ByteArrayOutputStream()
                     bmp.compress(Bitmap.CompressFormat.JPEG, 90, stream)
                     saveToDownloads(context, "image/jpeg", "${baseName}_page_${i + 1}.jpg", stream.toByteArray())
@@ -240,9 +247,18 @@ private fun mergePdfs(context: Context, uris: List<Uri>, onProgress: (Float) -> 
                 for (i in 0 until r.pageCount) {
                     val page = r.openPage(i)
                     page.use { p ->
-                        val bmp = Bitmap.createBitmap(p.width, p.height, Bitmap.Config.ARGB_8888)
-                        p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        val info = PdfDocument.PageInfo.Builder(p.width, p.height, pageNum++).create()
+                        // Rendre à ~200 DPI pour une qualité correct au zoom
+                        // (la taille native de PdfRenderer est ~72 DPI → trop basse)
+                        val targetDpi = 200f
+                        val scale = targetDpi / 72f
+                        val bmp = Bitmap.createBitmap(
+                            (p.width * scale).toInt().coerceAtLeast(1),
+                            (p.height * scale).toInt().coerceAtLeast(1),
+                            Bitmap.Config.ARGB_8888
+                        )
+                        val matrix = android.graphics.Matrix().apply { postScale(scale, scale) }
+                        p.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val info = PdfDocument.PageInfo.Builder(bmp.width, bmp.height, pageNum++).create()
                         val outPage = outDoc.startPage(info)
                         outPage.canvas.drawBitmap(bmp, 0f, 0f, null)
                         outDoc.finishPage(outPage)

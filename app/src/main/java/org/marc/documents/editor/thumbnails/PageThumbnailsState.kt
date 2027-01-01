@@ -1,5 +1,6 @@
 package org.marc.documents.editor.thumbnails
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,7 +27,8 @@ data class ViewModeConfig(
 
 data class PageThumbnailsUiState(
     val pages: List<PageThumbnailItem> = emptyList(),
-    val viewMode: ViewModeConfig = ViewModeConfig()
+    val viewMode: ViewModeConfig = ViewModeConfig(),
+    val documentUri: Uri? = null
 ) {
     val selectedCount: Int get() = pages.count { it.isSelected }
 }
@@ -38,6 +40,15 @@ class PageThumbnailsViewModel : ViewModel() {
     fun loadPageCount(totalPages: Int) {
         _uiState.update {
             it.copy(pages = List(totalPages) { index -> PageThumbnailItem(pageIndex = index) })
+        }
+    }
+
+    fun loadDocument(uri: Uri, totalPages: Int) {
+        _uiState.update {
+            it.copy(
+                documentUri = uri,
+                pages = List(totalPages) { index -> PageThumbnailItem(pageIndex = index) }
+            )
         }
     }
 
