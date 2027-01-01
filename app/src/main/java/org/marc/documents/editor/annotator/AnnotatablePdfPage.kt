@@ -126,6 +126,8 @@ fun AnnotatablePdfPage(
     onLassoSelected: (String?) -> Unit = {},
     onLassoRedact: (String) -> Unit = {},
     onLassoDelete: (String) -> Unit = {},
+    onLassoMoved: (String, List<Offset>) -> Unit = { _, _ -> },
+    onLassoResized: (String, List<Offset>) -> Unit = { _, _ -> },
     inlineTextPosition: Offset? = null,
     inlineTextContent: String = "",
     onInlineTextChange: (String) -> Unit = {},
@@ -155,6 +157,11 @@ fun AnnotatablePdfPage(
     // État local pour le redimensionnement de texte : scale visuel via graphicsLayer
     var resizingTextId by remember { mutableStateOf<String?>(null) }
     var localResizeScale by remember { mutableFloatStateOf(1f) }
+    // État local pour le drag/redimensionnement de lasso
+    var draggingLassoId by remember { mutableStateOf<String?>(null) }
+    var localLassoDragOffset by remember { mutableStateOf(Offset.Zero) }
+    var resizingLassoId by remember { mutableStateOf<String?>(null) }
+    var localLassoResizeScale by remember { mutableFloatStateOf(1f) }
     val transformableState = rememberTransformableState { zoom, pan, _ ->
         scale = (zoom * scale).coerceIn(0.5f, 5f)
         // Limiter le pan pour que la page reste toujours visible à l'écran
@@ -590,6 +597,17 @@ fun AnnotatablePdfPage(
 
             // Calque de dessin isolé (DrawingLayer) — état local pour la fluidité
             if (isDrawingTool || annotations.strokes.isNotEmpty() || annotations.lassos.isNotEmpty()) {
+                // Centre de redimensionnement du lasso en cours (centre de son bbox)
+                val resizingLassoCenter = annotations.lassos
+                    .firstOrNull { it.id == resizingLassoId }
+                    ?.let { l ->
+                        val xs = l.points.map { it.x }
+                        val ys = l.points.map { it.y }
+                        Offset(
+                            ((xs.minOrNull() ?: 0f) + (xs.maxOrNull() ?: 0f)) / 2f,
+                            ((ys.minOrNull() ?: 0f) + (ys.maxOrNull() ?: 0f)) / 2f
+                        )
+                    } ?: Offset.Zero
                 DrawingLayer(
                     annotations = annotations,
                     currentTool = currentTool,
@@ -598,7 +616,12 @@ fun AnnotatablePdfPage(
                     onStrokeComplete = onStrokeComplete,
                     onLassoComplete = onLassoComplete,
                     onTextSelected = onTextSelected,
-                    onLassoSelected = onLassoSelected
+                    onLassoSelected = onLassoSelected,
+                    draggingLassoId = draggingLassoId,
+                    localLassoDragOffset = localLassoDragOffset,
+                    resizingLassoId = resizingLassoId,
+                    localLassoResizeScale = localLassoResizeScale,
+                    lassoResizeCenter = resizingLassoCenter
                 )
             }
 
@@ -659,7 +682,7 @@ fun AnnotatablePdfPage(
                 }
             }
 
-            // Zones interactives pour les lassos (tap pour sélectionner)
+            // Zones interactives pour les lassos : sélection, Bounding Box avec poignées
             if (interactionsEnabled) {
                 annotations.lassos.forEach { lasso ->
                     if (lasso.points.size >= 3 && !lasso.redacted) {
@@ -670,18 +693,116 @@ fun AnnotatablePdfPage(
                         val right = xs.maxOrNull() ?: 0f
                         val bottom = ys.maxOrNull() ?: 0f
                         val isSel = lasso.id == selectedLassoId
-                        Box(
-                            modifier = Modifier
-                                .offset { intOffset(left, top) }
-                                .width(with(density) { (right - left).coerceAtLeast(1f).toDp() })
-                                .height(with(density) { (bottom - top).coerceAtLeast(1f).toDp() })
-                                .clickable { onLassoSelected(if (isSel) null else lasso.id) }
-                        )
+                        // Appliquer le drag offset local à l'affichage de la bbox
+                        val dragDx = if (draggingLassoId == lasso.id) localLassoDragOffset.x else 0f
+                        val dragDy = if (draggingLassoId == lasso.id) localLassoDragOffset.y else 0f
+                        val dispLeft = left + dragDx
+                        val dispTop = top + dragDy
+                        val dispRight = right + dragDx
+                        val dispBottom = bottom + dragDy
+                        val bboxWidth = (dispRight - dispLeft).coerceAtLeast(1f)
+                        val bboxHeight = (dispBottom - dispTop).coerceAtLeast(1f)
+                        val bboxCenter = Offset((dispLeft + dispRight) / 2f, (dispTop + dispBottom) / 2f)
+
                         if (isSel) {
+                            // ===== Bounding Box : cadre bleu continu + 4 poignées =====
+                            // Cadre bleu continu (pas de pointillés pour la bbox active)
+                            Box(
+                                modifier = Modifier
+                                    .offset { intOffset(dispLeft, dispTop) }
+                                    .width(with(density) { bboxWidth.toDp() })
+                                    .height(with(density) { bboxHeight.toDp() })
+                                    .border(1.5.dp, Color(0xFF2563EB))
+                            )
+                            // Zone de déplacement : drag à l'intérieur du cadre
+                            Box(
+                                modifier = Modifier
+                                    .offset { intOffset(dispLeft, dispTop) }
+                                    .width(with(density) { bboxWidth.toDp() })
+                                    .height(with(density) { bboxHeight.toDp() })
+                                    .pointerInput(lasso.id) {
+                                        var startOffset = Offset.Zero
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                draggingLassoId = lasso.id
+                                                localLassoDragOffset = Offset.Zero
+                                            },
+                                            onDrag = { _, dragAmount ->
+                                                localLassoDragOffset += dragAmount
+                                            },
+                                            onDragEnd = {
+                                                val newPoints = lasso.points.map {
+                                                    Offset(it.x + localLassoDragOffset.x, it.y + localLassoDragOffset.y)
+                                                }
+                                                onLassoMoved(lasso.id, newPoints)
+                                                draggingLassoId = null
+                                                localLassoDragOffset = Offset.Zero
+                                            },
+                                            onDragCancel = {
+                                                draggingLassoId = null
+                                                localLassoDragOffset = Offset.Zero
+                                            }
+                                        )
+                                    }
+                            )
+                            // 4 poignées de redimensionnement aux coins
+                            val handleRadius = with(density) { 10.dp.toPx() }
+                            val corners = listOf(
+                                Offset(dispLeft, dispTop),     // haut-gauche
+                                Offset(dispRight, dispTop),    // haut-droit
+                                Offset(dispRight, dispBottom), // bas-droit
+                                Offset(dispLeft, dispBottom)   // bas-gauche
+                            )
+                            corners.forEach { corner ->
+                                // Cercle blanc avec bordure bleue
+                                Box(
+                                    modifier = Modifier
+                                        .offset { intOffset(corner.x - handleRadius, corner.y - handleRadius) }
+                                        .size(with(density) { (handleRadius * 2).toDp() })
+                                        .background(Color.White, RoundedCornerShape(50))
+                                        .border(1.5.dp, Color(0xFF2563EB), RoundedCornerShape(50))
+                                        .pointerInput(lasso.id, corner) {
+                                            val startDist = kotlin.math.hypot(
+                                                corner.x - bboxCenter.x,
+                                                corner.y - bboxCenter.y
+                                            ).coerceAtLeast(1f)
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    resizingLassoId = lasso.id
+                                                    localLassoResizeScale = 1f
+                                                },
+                                                onDrag = { change, _ ->
+                                                    val currentDist = kotlin.math.hypot(
+                                                        change.position.x - bboxCenter.x,
+                                                        change.position.y - bboxCenter.y
+                                                    )
+                                                    localLassoResizeScale =
+                                                        (currentDist / startDist).coerceIn(0.2f, 5f)
+                                                },
+                                                onDragEnd = {
+                                                    val s = localLassoResizeScale
+                                                    val newPoints = lasso.points.map {
+                                                        Offset(
+                                                            bboxCenter.x + (it.x - bboxCenter.x) * s,
+                                                            bboxCenter.y + (it.y - bboxCenter.y) * s
+                                                        )
+                                                    }
+                                                    onLassoResized(lasso.id, newPoints)
+                                                    resizingLassoId = null
+                                                    localLassoResizeScale = 1f
+                                                },
+                                                onDragCancel = {
+                                                    resizingLassoId = null
+                                                    localLassoResizeScale = 1f
+                                                }
+                                            )
+                                        }
+                                )
+                            }
                             // Menu contextuel au-dessus de la sélection
                             Row(
                                 modifier = Modifier
-                                    .offset { intOffset(left, (top - 48.dp.toPx()).coerceAtLeast(0f)) }
+                                    .offset { intOffset(dispLeft, (dispTop - 48.dp.toPx()).coerceAtLeast(0f)) }
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
@@ -697,6 +818,15 @@ fun AnnotatablePdfPage(
                                     onLassoSelected(null)
                                 }
                             }
+                        } else {
+                            // Zone de tap pour sélectionner (quand non sélectionné)
+                            Box(
+                                modifier = Modifier
+                                    .offset { intOffset(left, top) }
+                                    .width(with(density) { (right - left).coerceAtLeast(1f).toDp() })
+                                    .height(with(density) { (bottom - top).coerceAtLeast(1f).toDp() })
+                                    .clickable { onLassoSelected(lasso.id) }
+                            )
                         }
                     }
                 }

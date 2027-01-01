@@ -51,6 +51,12 @@ fun DrawingLayer(
     onLassoComplete: (List<Offset>) -> Unit = {},
     onTextSelected: (String?) -> Unit = {},
     onLassoSelected: (String?) -> Unit = {},
+    // Manipulation du lasso sélectionné (drag / resize avec état local)
+    draggingLassoId: String? = null,
+    localLassoDragOffset: Offset = Offset.Zero,
+    resizingLassoId: String? = null,
+    localLassoResizeScale: Float = 1f,
+    lassoResizeCenter: Offset = Offset.Zero,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -84,7 +90,11 @@ fun DrawingLayer(
 
     // ===== Canvas statique : strokes existants + lassos =====
     Canvas(modifier = modifier.fillMaxSize()) {
-        drawLassos(annotations.lassos, lassoPaths, selectedLassoId, density)
+        drawLassos(
+            annotations.lassos, lassoPaths, selectedLassoId, density,
+            draggingLassoId, localLassoDragOffset,
+            resizingLassoId, localLassoResizeScale, lassoResizeCenter
+        )
         drawStrokes(annotations.strokes, density)
     }
 
@@ -200,39 +210,43 @@ fun DrawingLayer(
             if (currentTool == AnnotationTool.SELECT_RECT) {
                 val start = startPoint
                 val end = currentPoint
-                val rectPath = Path().apply {
-                    addRect(
-                        androidx.compose.ui.geometry.Rect(
-                            offset = Offset(minOf(start.x, end.x), minOf(start.y, end.y)),
-                            size = androidx.compose.ui.geometry.Size(
-                                kotlin.math.abs(end.x - start.x),
-                                kotlin.math.abs(end.y - start.y)
-                            )
-                        )
-                    )
-                }
-                drawPath(
-                    path = rectPath,
-                    color = toolStyle.color,
+                val left = minOf(start.x, end.x)
+                val top = minOf(start.y, end.y)
+                val rectWidth = kotlin.math.abs(end.x - start.x)
+                val rectHeight = kotlin.math.abs(end.y - start.y)
+                // Fond semi-transparent
+                drawRect(
+                    color = Color(0xFF2563EB).copy(alpha = 0.1f),
+                    topLeft = Offset(left, top),
+                    size = androidx.compose.ui.geometry.Size(rectWidth, rectHeight)
+                )
+                // Contour en pointillés "marching ants"
+                drawRect(
+                    color = Color(0xFF2563EB),
+                    topLeft = Offset(left, top),
+                    size = androidx.compose.ui.geometry.Size(rectWidth, rectHeight),
                     style = Stroke(
                         width = 1.5.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round,
                         pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                            floatArrayOf(4f, 2f), 0f
+                            floatArrayOf(15f, 15f), 0f
                         )
                     )
                 )
             } else {
+                // Fond semi-transparent pour le lasso libre
                 drawPath(
                     path = currentPath,
-                    color = toolStyle.color,
+                    color = Color(0xFF2563EB).copy(alpha = 0.1f)
+                )
+                drawPath(
+                    path = currentPath,
+                    color = Color(0xFF2563EB),
                     style = Stroke(
                         width = 1.5.dp.toPx(),
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round,
                         pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                            floatArrayOf(4f, 2f), 0f
+                            floatArrayOf(15f, 15f), 0f
                         )
                     )
                 )
@@ -247,34 +261,63 @@ fun DrawingLayer(
     }
 }
 
-/** Dessine les lassos existants (canvas statique) avec Paths pré-construits. */
+/** Dessine les lassos existants (canvas statique) avec Paths pré-construits.
+ *  Applique le drag offset / resize scale aux lassos en cours de manipulation. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLassos(
     lassos: List<LassoAnnotation>,
     lassoPaths: List<Pair<String, Path>>,
     selectedLassoId: String?,
-    density: androidx.compose.ui.unit.Density
+    density: androidx.compose.ui.unit.Density,
+    draggingLassoId: String? = null,
+    dragOffset: Offset = Offset.Zero,
+    resizingLassoId: String? = null,
+    resizeScale: Float = 1f,
+    resizeCenter: Offset = Offset.Zero
 ) {
     with(density) {
         lassos.forEach { lasso ->
             if (lasso.points.size >= 3) {
-                val path = lassoPaths.find { it.first == lasso.id }?.second
+                val isBeingDragged = lasso.id == draggingLassoId
+                val isBeingResized = lasso.id == resizingLassoId
+
+                // Reconstruire le path avec transformation si en cours de manipulation
+                val path = if (isBeingDragged || isBeingResized) {
+                    Path().apply {
+                        lasso.points.forEachIndexed { i, p ->
+                            val transformed = when {
+                                isBeingDragged -> Offset(p.x + dragOffset.x, p.y + dragOffset.y)
+                                isBeingResized -> Offset(
+                                    resizeCenter.x + (p.x - resizeCenter.x) * resizeScale,
+                                    resizeCenter.y + (p.y - resizeCenter.y) * resizeScale
+                                )
+                                else -> p
+                            }
+                            if (i == 0) moveTo(transformed.x, transformed.y)
+                            else lineTo(transformed.x, transformed.y)
+                        }
+                        close()
+                    }
+                } else {
+                    lassoPaths.find { it.first == lasso.id }?.second
+                }
                 if (path == null) return@forEach
+
                 if (lasso.redacted) {
                     drawPath(path = path, color = Color.Black)
                 } else {
                     val isSel = lasso.id == selectedLassoId
-                    // Fond semi-transparent : confirme la zone capturée sans masquer le texte
-                    drawPath(path = path, color = lasso.color.copy(alpha = if (isSel) 0.12f else 0.08f))
-                    // Contour en pointillés type "marching ants"
+                    // Fond semi-transparent bleu
+                    drawPath(path = path, color = Color(0xFF2563EB).copy(alpha = if (isSel) 0.12f else 0.1f))
+                    // Contour en pointillés "marching ants"
                     drawPath(
                         path = path,
-                        color = if (isSel) Color(0xFF2563EB) else lasso.color.copy(alpha = 0.7f),
+                        color = Color(0xFF2563EB),
                         style = Stroke(
                             width = if (isSel) 2.dp.toPx() else 1.5.dp.toPx(),
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round,
                             pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                                floatArrayOf(12f, 6f), 0f
+                                floatArrayOf(15f, 15f), 0f
                             )
                         )
                     )

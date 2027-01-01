@@ -334,6 +334,12 @@ fun PdfReaderAnnotatorRoute(
                         onLassoDelete = { id ->
                             viewModel.deleteLasso(activeTab.id, activeTab.currentPage, id)
                         },
+                        onLassoMoved = { id, newPoints ->
+                            viewModel.updateLassoPoints(activeTab.id, activeTab.currentPage, id, newPoints)
+                        },
+                        onLassoResized = { id, newPoints ->
+                            viewModel.updateLassoPoints(activeTab.id, activeTab.currentPage, id, newPoints)
+                        },
                         inlineTextPosition = inlineTextPosition,
                         inlineTextContent = inlineTextContent,
                         onInlineTextChange = { inlineTextContent = it },

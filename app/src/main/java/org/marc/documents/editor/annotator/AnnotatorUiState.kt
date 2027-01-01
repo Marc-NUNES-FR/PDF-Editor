@@ -515,6 +515,24 @@ class AnnotatorViewModel : ViewModel() {
         }
     }
 
+    fun updateLassoPoints(tabId: String, pageIndex: Int, id: String, newPoints: List<Offset>) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            val newPageAnns = pageAnns.copy(
+                lassos = pageAnns.lassos.map { if (it.id == id) it.copy(points = newPoints) else it }
+            )
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
     fun addNote(tabId: String, note: NoteAnnotation) {
         _uiState.update { state ->
             val pageAnns = state.annotationsFor(tabId, note.pageIndex)
