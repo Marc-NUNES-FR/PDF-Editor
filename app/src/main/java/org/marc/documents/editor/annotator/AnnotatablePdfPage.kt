@@ -151,6 +151,9 @@ fun AnnotatablePdfPage(
     // État local pour le drag de texte : évite de passer par le ViewModel à chaque frame
     var draggingTextId by remember { mutableStateOf<String?>(null) }
     var localDragOffset by remember { mutableStateOf(Offset.Zero) }
+    // État local pour le redimensionnement de texte : scale visuel via graphicsLayer
+    var resizingTextId by remember { mutableStateOf<String?>(null) }
+    var localResizeScale by remember { mutableFloatStateOf(1f) }
     val transformableState = rememberTransformableState { zoom, pan, _ ->
         scale = (zoom * scale).coerceIn(0.5f, 5f)
         // Limiter le pan pour que la page reste toujours visible à l'écran
@@ -343,6 +346,10 @@ fun AnnotatablePdfPage(
                         .graphicsLayer {
                             rotationZ = textAnn.rotationDegrees
                             alpha = textAnn.opacity
+                            if (resizingTextId == textAnn.id) {
+                                scaleX = localResizeScale
+                                scaleY = localResizeScale
+                            }
                         }
                         .then(
                             Modifier
@@ -533,6 +540,8 @@ fun AnnotatablePdfPage(
                                                 handlePos.x - center.x,
                                                 handlePos.y - center.y
                                             ).coerceAtLeast(1f)
+                                            resizingTextId = textAnn.id
+                                            localResizeScale = 1f
                                         },
                                         onDrag = { change, _ ->
                                             val currentDist = kotlin.math.hypot(
@@ -540,10 +549,18 @@ fun AnnotatablePdfPage(
                                                 change.position.y - center.y
                                             )
                                             val ratio = (currentDist / startDist).coerceIn(0.3f, 3f)
-                                            onTextResize(textAnn.id, (startSize * ratio).coerceIn(8f, 72f))
+                                            localResizeScale = ratio
                                         },
-                                        onDragEnd = {},
-                                        onDragCancel = {}
+                                        onDragEnd = {
+                                            val finalSize = (startSize * localResizeScale).coerceIn(8f, 72f)
+                                            onTextResize(textAnn.id, finalSize)
+                                            resizingTextId = null
+                                            localResizeScale = 1f
+                                        },
+                                        onDragCancel = {
+                                            resizingTextId = null
+                                            localResizeScale = 1f
+                                        }
                                     )
                                 }
                         )
