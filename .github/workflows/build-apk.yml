@@ -60,3 +60,25 @@ jobs:
           name: documents-editor-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Create source code archives (ZIP + tar.gz)
+        run: |
+          set -euo pipefail
+          # Archivage du code source de la PR (exclut .git, builds, caches, secrets locaux)
+          zip -r -q "documents-editor-source.zip" . \
+            -x ".git/*" "app/build/*" "build/*" ".gradle/*" \
+               "local.properties" "*.apk" "*.jks" "*.keystore"
+          tar -czf "documents-editor-source.tar.gz" . \
+            --exclude=".git" --exclude="app/build" --exclude="build" \
+            --exclude=".gradle" --exclude="local.properties" \
+            --exclude="*.apk" --exclude="*.jks" --exclude="*.keystore"
+          ls -lh documents-editor-source.*
+
+      - name: Upload source code archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: documents-editor-source
+          path: |
+            documents-editor-source.zip
+            documents-editor-source.tar.gz
+          if-no-files-found: error
