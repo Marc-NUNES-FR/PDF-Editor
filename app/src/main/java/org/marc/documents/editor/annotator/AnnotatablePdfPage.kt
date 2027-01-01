@@ -299,9 +299,6 @@ fun AnnotatablePdfPage(
                                     onDragStart = { offset ->
                                         currentPoints = listOf(offset)
                                         totalDragDist = 0f
-                                        // Commencer à dessiner → désélectionner texte/lasso
-                                        onTextSelected(null)
-                                        onLassoSelected(null)
                                     },
                                     onDrag = { change, dragAmount ->
                                         // Convertir la position écran en position page
