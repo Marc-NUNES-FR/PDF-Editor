@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,12 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Create
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -52,7 +51,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -67,10 +68,11 @@ import java.util.UUID
 data class PlacedElement(
     val id: String = UUID.randomUUID().toString(),
     val tool: FillSignTool,
-    val position: Offset, // en fraction de la page (0..1)
+    val position: Offset, // fraction de la page (0..1)
     val text: String = "",
     val color: Color = Color.Black,
-    val backgroundColor: Color = Color.Transparent
+    val backgroundColor: Color = Color.Transparent,
+    val signature: SavedSignature? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,6 +90,13 @@ fun FillAndSignScreen(
     var showTextDialog by remember { mutableStateOf(false) }
     var pendingPosition by remember { mutableStateOf<Offset?>(null) }
     var dialogText by remember { mutableStateOf("") }
+
+    // Signatures manuscrites
+    var savedSignatures by remember { mutableStateOf(loadSavedSignatures(context)) }
+    var signaturePoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var showSaveSignatureDialog by remember { mutableStateOf(false) }
+    var signatureName by remember { mutableStateOf("") }
+    var signatureColor by remember { mutableStateOf(signatureColors[3]) } // noir par défaut
 
     val stamps = remember { defaultStandardStamps() }
 
@@ -143,11 +152,14 @@ fun FillAndSignScreen(
                 }
             }
             item {
+                FillSignToolButton(FillSignTool.SIGNATURE, Icons.Outlined.Draw, selectedTool) {
+                    selectedTool = it
+                    signaturePoints = emptyList()
+                }
+            }
+            item {
                 FillSignToolButton(FillSignTool.DATE, Icons.Outlined.DateRange, selectedTool) {
                     selectedTool = it
-                    dialogText = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRANCE).format(java.util.Date())
-                    showTextDialog = true
-                    pendingPosition = null
                 }
             }
             item {
@@ -163,6 +175,111 @@ fun FillAndSignScreen(
             item {
                 FillSignToolButton(FillSignTool.STAMP, Icons.Outlined.Create, selectedTool) {
                     selectedTool = it
+                }
+            }
+        }
+
+        // Zone de dessin de signature
+        if (selectedTool == FillSignTool.SIGNATURE) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                Text("Dessine ta signature ci-dessous", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .background(Color.White, RoundedCornerShape(8.dp))
+                        .border(1.dp, Color.LightGray, RoundedCornerShape(8.dp))
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    signaturePoints = listOf(offset)
+                                },
+                                onDrag = { change, _ ->
+                                    signaturePoints = signaturePoints + change.position
+                                },
+                                onDragEnd = {},
+                                onDragCancel = {}
+                            )
+                        }
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        if (signaturePoints.size >= 2) {
+                            val path = Path().apply {
+                                moveTo(signaturePoints.first().x, signaturePoints.first().y)
+                                signaturePoints.drop(1).forEach { lineTo(it.x, it.y) }
+                            }
+                            drawPath(
+                                path = path,
+                                color = signatureColor,
+                                style = Stroke(width = 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Palette de couleurs
+                    signatureColors.forEach { color ->
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .background(color, RoundedCornerShape(50))
+                                .then(
+                                    if (signatureColor == color) Modifier.border(2.dp, Color.Black, RoundedCornerShape(50))
+                                    else Modifier.border(1.dp, Color.LightGray, RoundedCornerShape(50))
+                                )
+                                .clickable { signatureColor = color }
+                        )
+                    }
+                    androidx.compose.material3.TextButton(onClick = { signaturePoints = emptyList() }) {
+                        Text("Effacer")
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = { if (signaturePoints.size >= 2) showSaveSignatureDialog = true },
+                        enabled = signaturePoints.size >= 2
+                    ) {
+                        Text("Enregistrer")
+                    }
+                }
+
+                // Signatures enregistrées
+                if (savedSignatures.isNotEmpty()) {
+                    Text("Signatures enregistrées — tape pour placer", fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(savedSignatures.size) { index ->
+                            val sig = savedSignatures[index]
+                            Surface(
+                                modifier = Modifier
+                                    .width(100.dp)
+                                    .height(50.dp)
+                                    .clickable {
+                                        // Place la signature au centre de la page
+                                        elements = elements + PlacedElement(
+                                            tool = FillSignTool.SIGNATURE,
+                                            position = Offset(0.5f, 0.5f),
+                                            signature = sig
+                                        )
+                                    },
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.White,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color.LightGray)
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize().padding(4.dp)) {
+                                    if (sig.points.size >= 2) {
+                                        val path = Path().apply {
+                                            moveTo(sig.points.first().x * size.width, sig.points.first().y * size.height)
+                                            sig.points.drop(1).forEach {
+                                                lineTo(it.x * size.width, it.y * size.height)
+                                            }
+                                        }
+                                        drawPath(path = path, color = sig.color, style = Stroke(width = 2.dp.toPx()))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -218,6 +335,7 @@ fun FillAndSignScreen(
                     .background(Color.White)
                     .pointerInput(selectedTool) {
                         detectTapGestures { offset ->
+                            if (selectedTool == FillSignTool.SIGNATURE) return@detectTapGestures
                             val fx = offset.x / pageW.toPx()
                             val fy = offset.y / pageH.toPx()
                             when (selectedTool) {
@@ -242,7 +360,6 @@ fun FillAndSignScreen(
                                     )
                                 }
                                 FillSignTool.STAMP -> {
-                                    // Utilise le dernier timbre tapé ou le premier
                                     val stamp = stamps.first()
                                     elements = elements + PlacedElement(
                                         tool = selectedTool,
@@ -266,24 +383,49 @@ fun FillAndSignScreen(
 
                 // Éléments placés
                 elements.forEach { el ->
-                    Box(
-                        modifier = Modifier
-                            .offset { intOffset(el.position.x * pageW.toPx(), el.position.y * pageH.toPx()) }
-                            .then(
-                                if (el.backgroundColor != Color.Transparent) Modifier.background(el.backgroundColor, RoundedCornerShape(4.dp))
-                                else Modifier
-                            )
-                            .border(1.dp, Color(0xFF2563EB).copy(alpha = 0.4f), RoundedCornerShape(4.dp))
-                            .clickable {
-                                elements = elements.filterNot { it.id == el.id }
+                    if (el.signature != null) {
+                        // Signature manuscrite placée
+                        val sig = el.signature
+                        val sigWidthPx = with(density) { pageW.toPx() * 0.3f }
+                        val sigHeightPx = with(density) { pageH.toPx() * 0.1f }
+                        Box(
+                            modifier = Modifier
+                                .offset {
+                                    intOffset(
+                                        el.position.x * pageW.toPx() - sigWidthPx / 2,
+                                        el.position.y * pageH.toPx() - sigHeightPx / 2
+                                    )
+                                }
+                                .width(with(density) { sigWidthPx.toDp() })
+                                .height(with(density) { sigHeightPx.toDp() })
+                                .clickable { elements = elements.filterNot { it.id == el.id } }
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                if (sig.points.size >= 2) {
+                                    val path = Path().apply {
+                                        moveTo(sig.points.first().x * size.width, sig.points.first().y * size.height)
+                                        sig.points.drop(1).forEach {
+                                            lineTo(it.x * size.width, it.y * size.height)
+                                        }
+                                    }
+                                    drawPath(path = path, color = sig.color, style = Stroke(width = 2.dp.toPx()))
+                                }
                             }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = el.text,
-                            fontSize = 14.sp,
-                            color = el.color
-                        )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .offset { intOffset(el.position.x * pageW.toPx(), el.position.y * pageH.toPx()) }
+                                .then(
+                                    if (el.backgroundColor != Color.Transparent) Modifier.background(el.backgroundColor, RoundedCornerShape(4.dp))
+                                    else Modifier
+                                )
+                                .border(1.dp, Color(0xFF2563EB).copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                                .clickable { elements = elements.filterNot { it.id == el.id } }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Text(text = el.text, fontSize = 14.sp, color = el.color)
+                        }
                     }
                 }
             }
@@ -324,6 +466,47 @@ fun FillAndSignScreen(
                     showTextDialog = false
                     pendingPosition = null
                 }) { Text("Annuler") }
+            }
+        )
+    }
+
+    // Dialogue d'enregistrement de signature
+    if (showSaveSignatureDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showSaveSignatureDialog = false },
+            title = { Text("Enregistrer la signature") },
+            text = {
+                OutlinedTextField(
+                    value = signatureName,
+                    onValueChange = { signatureName = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("Nom de la signature") }
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    if (signatureName.isNotBlank() && signaturePoints.size >= 2 && bitmap != null) {
+                        // Normaliser les points par rapport à la zone de dessin
+                        // On utilise les coords brutes divisées par une taille de référence
+                        val normalized = signaturePoints.map { Offset(it.x / 300f, it.y / 120f) }
+                        val newSig = SavedSignature(
+                            name = signatureName.trim(),
+                            color = signatureColor,
+                            points = normalized
+                        )
+                        savedSignatures = savedSignatures + newSig
+                        saveSavedSignatures(context, savedSignatures)
+                        signaturePoints = emptyList()
+                        signatureName = ""
+                        showSaveSignatureDialog = false
+                    }
+                }) { Text("Enregistrer") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showSaveSignatureDialog = false }) {
+                    Text("Annuler")
+                }
             }
         )
     }

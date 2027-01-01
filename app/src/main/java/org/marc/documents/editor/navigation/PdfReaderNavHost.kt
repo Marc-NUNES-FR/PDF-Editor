@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavArgument
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -18,6 +20,8 @@ import org.marc.documents.editor.files.FileManagerViewModel
 import org.marc.documents.editor.files.FileKind
 import org.marc.documents.editor.files.ManagedDocumentItem
 import org.marc.documents.editor.files.resolveFileKind
+import org.marc.documents.editor.conversion.ConversionMode
+import org.marc.documents.editor.conversion.ConversionScreen
 import org.marc.documents.editor.fillandsign.FillAndSignScreen
 import org.marc.documents.editor.search.PdfSearchScreen
 import org.marc.documents.editor.scanner.DocumentScannerRoute
@@ -45,6 +49,7 @@ object AppRoutes {
     const val GENERIC_VIEWER = "generic_viewer"
     const val SCANNER = "scanner"
     const val FILL_SIGN = "fill_sign"
+    const val CONVERSION = "conversion"
 }
 
 @Composable
@@ -147,6 +152,9 @@ fun PdfReaderApp() {
                     when (tool.id) {
                         "sign" -> navController.navigate(AppRoutes.FILL_SIGN)
                         "ocr" -> navController.navigate(AppRoutes.SCANNER)
+                        "to_jpg" -> navController.navigate(AppRoutes.CONVERSION + "?mode=PDF_TO_JPG")
+                        "compress" -> navController.navigate(AppRoutes.CONVERSION + "?mode=COMPRESS")
+                        "merge" -> navController.navigate(AppRoutes.CONVERSION + "?mode=MERGE")
                         else -> android.widget.Toast.makeText(
                             context,
                             "${tool.title} — bientôt disponible",
@@ -187,6 +195,18 @@ fun PdfReaderApp() {
             } else {
                 navController.popBackStack()
             }
+        }
+
+        composable(
+            AppRoutes.CONVERSION + "?mode={mode}",
+            arguments = listOf(navArgument("mode") { defaultValue = "PDF_TO_JPG" })
+        ) { backStack ->
+            val modeName = backStack.arguments?.getString("mode") ?: "PDF_TO_JPG"
+            val mode = try { ConversionMode.valueOf(modeName) } catch (_: Exception) { ConversionMode.PDF_TO_JPG }
+            ConversionScreen(
+                initialMode = mode,
+                onNavigateBack = { navController.popBackStack() }
+            )
         }
     }
 }
