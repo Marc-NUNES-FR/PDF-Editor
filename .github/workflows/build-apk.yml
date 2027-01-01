@@ -64,14 +64,10 @@ jobs:
       - name: Create source code archives (ZIP + tar.gz)
         run: |
           set -euo pipefail
-          # Archivage du code source de la PR (exclut .git, builds, caches, secrets locaux)
-          zip -r -q "documents-editor-source.zip" . \
-            -x ".git/*" "app/build/*" "build/*" ".gradle/*" \
-               "local.properties" "*.apk" "*.jks" "*.keystore"
-          tar -czf "documents-editor-source.tar.gz" . \
-            --exclude=".git" --exclude="app/build" --exclude="build" \
-            --exclude=".gradle" --exclude="local.properties" \
-            --exclude="*.apk" --exclude="*.jks" --exclude="*.keystore"
+          # Archivage du code source de la PR via git archive :
+          # uniquement les fichiers trackés (exclut .git, builds, caches, secrets locaux)
+          git archive --format=zip --output="documents-editor-source.zip" HEAD
+          git archive --format=tar.gz --output="documents-editor-source.tar.gz" HEAD
           ls -lh documents-editor-source.*
 
       - name: Upload source code archives
