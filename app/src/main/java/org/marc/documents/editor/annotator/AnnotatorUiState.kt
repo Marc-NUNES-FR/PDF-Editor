@@ -28,8 +28,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class ReaderMode(val label: String) {
@@ -88,7 +92,9 @@ data class StrokeAnnotation(
     val color: Color,
     val strokeWidth: Float,
     val isHighlighter: Boolean = false,
-    val isEraser: Boolean = false
+    val isEraser: Boolean = false,
+    /** Points du trait en coordonnées page — pour la persistance JSON */
+    val points: List<Offset> = emptyList()
 )
 
 /** Une annotation texte placée sur une page. */
@@ -224,7 +230,31 @@ class AnnotatorViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(AnnotatorUiState())
     val uiState: StateFlow<AnnotatorUiState> = _uiState.asStateFlow()
 
+    private var appContext: Context? = null
+
+    init {
+        // Sauvegarde automatique des annotations — DÉBOUNCÉE de 500 ms :
+        // pendant un drag/redimensionnement, pas d'écriture de fichier à chaque
+        // frame. Une seule sauvegarde après stabilisation.
+        viewModelScope.launch {
+            uiState
+                .map { it.annotationsByTab }
+                .distinctUntilChanged()
+                .debounce(500)
+                .collect { annotations ->
+                    val ctx = appContext ?: return@collect
+                    val uri = _uiState.value.activeTab?.uri ?: return@collect
+                    if (annotations.isNotEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            saveAnnotations(ctx, uri, annotations)
+                        }
+                    }
+                }
+        }
+    }
+
     fun openDocument(context: Context, uri: Uri) {
+        appContext = context.applicationContext
         val existing = _uiState.value.tabs.firstOrNull { it.uri == uri }
         if (existing != null) {
             _uiState.update { it.copy(activeTabId = existing.id) }
@@ -234,6 +264,7 @@ class AnnotatorViewModel : ViewModel() {
         viewModelScope.launch(Dispatchers.IO) {
             val name = resolveDisplayName(context, uri)
             val pageCount = countPdfPages(context, uri)
+            val savedAnnotations = loadAnnotations(context, uri)
             val newTab = DocumentTab(
                 uri = uri,
                 displayName = name,
@@ -244,7 +275,8 @@ class AnnotatorViewModel : ViewModel() {
             _uiState.update { state ->
                 state.copy(
                     tabs = state.tabs + newTab,
-                    activeTabId = newTab.id
+                    activeTabId = newTab.id,
+                    annotationsByTab = state.annotationsByTab + (newTab.id to savedAnnotations)
                 )
             }
         }
@@ -396,13 +428,6 @@ class AnnotatorViewModel : ViewModel() {
         }
     }
 
-    /** Fait tourner l'annotation texte de 90°. */
-    fun rotateTextAnnotation(tabId: String, pageIndex: Int, id: String) {
-        updateTextAnnotation(tabId, pageIndex, id) { ann ->
-            ann.copy(rotationDegrees = (ann.rotationDegrees + 90f) % 360f)
-        }
-    }
-
     fun addStroke(tabId: String, stroke: StrokeAnnotation) {
         _uiState.update { state ->
             val pageAnns = state.annotationsFor(tabId, stroke.pageIndex)
@@ -477,6 +502,24 @@ class AnnotatorViewModel : ViewModel() {
             val pageAnns = state.annotationsFor(tabId, pageIndex)
             val newPageAnns = pageAnns.copy(
                 lassos = pageAnns.lassos.map { if (it.id == id) it.copy(redacted = true) else it }
+            )
+            state.copy(
+                annotationsByTab = state.annotationsByTab
+                    .toMutableMap()
+                    .apply {
+                        val tabMap = (get(tabId) ?: emptyMap()).toMutableMap()
+                        tabMap[pageIndex] = newPageAnns
+                        put(tabId, tabMap)
+                    }
+            )
+        }
+    }
+
+    fun updateLassoPoints(tabId: String, pageIndex: Int, id: String, newPoints: List<Offset>) {
+        _uiState.update { state ->
+            val pageAnns = state.annotationsFor(tabId, pageIndex)
+            val newPageAnns = pageAnns.copy(
+                lassos = pageAnns.lassos.map { if (it.id == id) it.copy(points = newPoints) else it }
             )
             state.copy(
                 annotationsByTab = state.annotationsByTab

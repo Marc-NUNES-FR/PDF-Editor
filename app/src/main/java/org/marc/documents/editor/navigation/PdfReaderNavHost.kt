@@ -2,13 +2,16 @@ package org.marc.documents.editor.navigation
 
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavArgument
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import org.marc.documents.editor.PendingOpenFile
 import org.marc.documents.editor.annotator.AnnotatorViewModel
 import org.marc.documents.editor.annotator.PdfReaderAnnotatorRoute
 import org.marc.documents.editor.files.FileManagerScreen
@@ -16,7 +19,11 @@ import org.marc.documents.editor.files.FileManagerViewModel
 import org.marc.documents.editor.files.FileKind
 import org.marc.documents.editor.files.ManagedDocumentItem
 import org.marc.documents.editor.files.resolveFileKind
+import org.marc.documents.editor.conversion.ConversionMode
+import org.marc.documents.editor.conversion.ConversionScreen
+import org.marc.documents.editor.fillandsign.FillAndSignScreen
 import org.marc.documents.editor.search.PdfSearchScreen
+import org.marc.documents.editor.scanner.DocumentScannerRoute
 import org.marc.documents.editor.search.PdfSearchViewModel
 import org.marc.documents.editor.settings.SettingsScreen
 import org.marc.documents.editor.settings.SettingsViewModel
@@ -39,10 +46,16 @@ object AppRoutes {
     const val TOOLBOX = "toolbox"
     const val SETTINGS = "settings"
     const val GENERIC_VIEWER = "generic_viewer"
+    const val SCANNER = "scanner"
+    const val FILL_SIGN = "fill_sign"
+    const val CONVERSION = "conversion"
 }
 
 @Composable
-fun PdfReaderApp() {
+fun PdfReaderApp(
+    pendingOpenUri: Uri? = null,
+    onPendingOpenUriConsumed: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val context = LocalContext.current
 
@@ -54,10 +67,10 @@ fun PdfReaderApp() {
     val settingsVm: SettingsViewModel = viewModel()
 
     // Ouvre un PDF passé via « Ouvrir avec » (ACTION_VIEW)
-    LaunchedEffect(PendingOpenFile.uri) {
-        PendingOpenFile.uri?.let { uri ->
+    LaunchedEffect(pendingOpenUri) {
+        pendingOpenUri?.let { uri ->
             annotatorVm.openDocument(context, uri)
-            PendingOpenFile.uri = null
+            onPendingOpenUriConsumed()
             navController.navigate(AppRoutes.READER)
         }
     }
@@ -83,8 +96,8 @@ fun PdfReaderApp() {
                     }
                 },
                 onOpenToolbox = { navController.navigate(AppRoutes.TOOLBOX) },
-                onOpenScanner = { /* TODO: scanner */ },
-                onOpenSign = { /* TODO: sign */ }
+                onOpenScanner = { navController.navigate(AppRoutes.SCANNER) },
+                onOpenSign = { navController.navigate(AppRoutes.FILL_SIGN) }
             )
         }
 
@@ -93,7 +106,12 @@ fun PdfReaderApp() {
                 viewModel = annotatorVm,
                 onBackToFiles = { navController.popBackStack() },
                 onOpenThumbnails = { totalPages ->
-                    thumbnailsVm.loadPageCount(totalPages)
+                    val uri = annotatorVm.uiState.value.activeTab?.uri
+                    if (uri != null) {
+                        thumbnailsVm.loadDocument(uri, totalPages)
+                    } else {
+                        thumbnailsVm.loadPageCount(totalPages)
+                    }
                     navController.navigate(AppRoutes.THUMBNAILS)
                 },
                 onOpenSearch = { navController.navigate(AppRoutes.SEARCH) },
@@ -137,13 +155,63 @@ fun PdfReaderApp() {
             ToolboxScreen(
                 viewModel = toolboxVm,
                 onNavigateBack = { navController.popBackStack() },
-                onLaunchTool = { /* Déclencher le worker PDF ou le sélecteur de document */ }
+                onLaunchTool = { tool ->
+                    when (tool.id) {
+                        "sign" -> navController.navigate(AppRoutes.FILL_SIGN)
+                        "ocr" -> navController.navigate(AppRoutes.SCANNER)
+                        "to_jpg" -> navController.navigate(AppRoutes.CONVERSION + "?mode=PDF_TO_JPG")
+                        "compress" -> navController.navigate(AppRoutes.CONVERSION + "?mode=COMPRESS")
+                        "merge" -> navController.navigate(AppRoutes.CONVERSION + "?mode=MERGE")
+                        else -> android.widget.Toast.makeText(
+                            context,
+                            "${tool.title} — bientôt disponible",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             )
         }
 
         composable(AppRoutes.SETTINGS) {
             SettingsScreen(
                 viewModel = settingsVm,
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(AppRoutes.SCANNER) {
+            DocumentScannerRoute(
+                onNavigateBack = { navController.popBackStack() },
+                onPdfScanned = { uri ->
+                    annotatorVm.openDocument(context, uri)
+                    navController.navigate(AppRoutes.READER) {
+                        popUpTo(AppRoutes.FILES)
+                    }
+                }
+            )
+        }
+
+        composable(AppRoutes.FILL_SIGN) {
+            val state by annotatorVm.uiState.collectAsState()
+            val uri = state.activeTab?.uri
+            if (uri != null) {
+                FillAndSignScreen(
+                    uri = uri,
+                    onNavigateBack = { navController.popBackStack() }
+                )
+            } else {
+                navController.popBackStack()
+            }
+        }
+
+        composable(
+            AppRoutes.CONVERSION + "?mode={mode}",
+            arguments = listOf(navArgument("mode") { defaultValue = "PDF_TO_JPG" })
+        ) { backStack ->
+            val modeName = backStack.arguments?.getString("mode") ?: "PDF_TO_JPG"
+            val mode = try { ConversionMode.valueOf(modeName) } catch (_: Exception) { ConversionMode.PDF_TO_JPG }
+            ConversionScreen(
+                initialMode = mode,
                 onNavigateBack = { navController.popBackStack() }
             )
         }

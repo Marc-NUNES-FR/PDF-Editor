@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,12 +72,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.math.max
@@ -109,30 +114,30 @@ fun AnnotatablePdfPage(
     currentTool: AnnotationTool,
     toolStyle: ToolStyle,
     selectedTextId: String? = null,
-    onStrokeComplete: (Path) -> Unit,
+    onStrokeComplete: (Path, List<Offset>) -> Unit,
     onTextRequest: (Offset) -> Unit,
     onNoteRequest: (Offset) -> Unit = {},
     onTextSelected: (String?) -> Unit = {},
     onTextMoved: (String, Offset) -> Unit = { _, _ -> },
-    onEditText: (String) -> Unit = {},
     onEditContent: (String) -> Unit = {},
     onOpenStylePanel: (String) -> Unit = {},
     onDuplicateText: (String) -> Unit = {},
-    onRotateText: (String) -> Unit = {},
     onDeleteText: (String) -> Unit = {},
     onTextResize: (String, Float) -> Unit = { _, _ -> },
     onTextRotateTo: (String, Float) -> Unit = { _, _ -> },
-    onTextStyleUpdate: (String, TextAnnotation) -> Unit = { _, _ -> },
     onLassoComplete: (List<Offset>) -> Unit = {},
     selectedLassoId: String? = null,
     onLassoSelected: (String?) -> Unit = {},
     onLassoRedact: (String) -> Unit = {},
     onLassoDelete: (String) -> Unit = {},
+    onLassoMoved: (String, List<Offset>) -> Unit = { _, _ -> },
+    onLassoResized: (String, List<Offset>) -> Unit = { _, _ -> },
     inlineTextPosition: Offset? = null,
     inlineTextContent: String = "",
     onInlineTextChange: (String) -> Unit = {},
     onInlineTextSave: (String) -> Unit = {},
     onInlineTextCancel: () -> Unit = {},
+    editingTextId: String? = null,
     interactionsEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -141,7 +146,6 @@ fun AnnotatablePdfPage(
     val textMeasurer = rememberTextMeasurer()
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
 
     // Zoom / pan
     var scale by remember { mutableFloatStateOf(1f) }
@@ -152,6 +156,17 @@ fun AnnotatablePdfPage(
     var pageHeightPx by remember { mutableFloatStateOf(0f) }
     // Bucket de qualité : 1 = normal, 2 = zoomé, 4 = zoomé fort (cap pour éviter OOM)
     var qualityBucket by remember { mutableIntStateOf(1) }
+    // État local pour le drag de texte : évite de passer par le ViewModel à chaque frame
+    var draggingTextId by remember { mutableStateOf<String?>(null) }
+    var localDragOffset by remember { mutableStateOf(Offset.Zero) }
+    // État local pour le redimensionnement de texte : scale visuel via graphicsLayer
+    var resizingTextId by remember { mutableStateOf<String?>(null) }
+    var localResizeScale by remember { mutableFloatStateOf(1f) }
+    // État local pour le drag/redimensionnement de lasso
+    var draggingLassoId by remember { mutableStateOf<String?>(null) }
+    var localLassoDragOffset by remember { mutableStateOf(Offset.Zero) }
+    var resizingLassoId by remember { mutableStateOf<String?>(null) }
+    var localLassoResizeScale by remember { mutableFloatStateOf(1f) }
     val transformableState = rememberTransformableState { zoom, pan, _ ->
         scale = (zoom * scale).coerceIn(0.5f, 5f)
         // Limiter le pan pour que la page reste toujours visible à l'écran
@@ -161,8 +176,13 @@ fun AnnotatablePdfPage(
         offsetY = (offsetY + pan.y).coerceIn(-maxOffsetY, maxOffsetY)
     }
 
-    // Mettre à jour le bucket de qualité selon le niveau de zoom
+    // Mettre à jour le bucket de qualité selon le niveau de zoom.
+    // Debounce de 300ms : le LaunchedEffect est annulé à chaque changement de
+    // scale, donc le delay ne completions que quand le zoom est stable.
+    // Pendant le pinch, le bitmap existant est étiré par graphicsLayer (fluide),
+    // puis re-rendu en HD une fois le geste terminé.
     LaunchedEffect(scale) {
+        delay(300)
         val newBucket = when {
             scale >= 3f -> 4
             scale >= 1.5f -> 2
@@ -238,9 +258,6 @@ fun AnnotatablePdfPage(
     val strokeWidthPx = with(density) { toolStyle.strokeWidthDp.dp.toPx() }
 
     // Vider le trait en cours au changement d'outil
-    LaunchedEffect(currentTool) {
-        currentPoints = emptyList()
-    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         if (bitmap == null) {
@@ -303,12 +320,18 @@ fun AnnotatablePdfPage(
             // Zone de tap pour créer un nouveau texte/note — EN DESSOUS des textes
             // existants pour qu'ils puissent être cliqués en priorité.
             if (tapEnabled) {
+                val focusManager = LocalFocusManager.current
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(strokeStyle) {
+                        .pointerInput(strokeStyle, inlineTextPosition) {
                             detectTapGestures { tapOffset ->
-                                if (strokeStyle == StrokeStyle.TEXT) {
+                                if (inlineTextPosition != null) {
+                                    // Champ inline déjà ouvert : le tap ailleurs
+                                    // doit uniquement retirer le focus (click-away),
+                                    // pas créer une nouvelle zone de texte.
+                                    focusManager.clearFocus()
+                                } else if (strokeStyle == StrokeStyle.TEXT) {
                                     onTextRequest(tapOffset)
                                 } else {
                                     onNoteRequest(tapOffset)
@@ -320,6 +343,8 @@ fun AnnotatablePdfPage(
 
             // Annotations texte existantes : tap pour sélectionner, drag pour déplacer
             annotations.texts.forEach { textAnn ->
+                // Masquer le texte en cours d'édition inline (affiché par le BasicTextField)
+                if (textAnn.id == editingTextId) return@forEach
                 val isSelected = textAnn.id == selectedTextId
                 Text(
                     text = textAnn.text,
@@ -340,10 +365,17 @@ fun AnnotatablePdfPage(
                         else -> androidx.compose.ui.text.style.TextAlign.Left
                     },
                     modifier = Modifier
-                        .offset { intOffset(textAnn.position.x, textAnn.position.y) }
+                        .offset {
+                            val dragOffset = if (draggingTextId == textAnn.id) localDragOffset else Offset.Zero
+                            intOffset(textAnn.position.x + dragOffset.x, textAnn.position.y + dragOffset.y)
+                        }
                         .graphicsLayer {
                             rotationZ = textAnn.rotationDegrees
                             alpha = textAnn.opacity
+                            if (resizingTextId == textAnn.id) {
+                                scaleX = localResizeScale
+                                scaleY = localResizeScale
+                            }
                         }
                         .then(
                             Modifier
@@ -371,18 +403,24 @@ fun AnnotatablePdfPage(
                                 .clickable { }
                                 .pointerInput(textAnn.id) {
                                     var startPos = textAnn.position
-                                    var totalDrag = Offset.Zero
                                     detectDragGestures(
                                         onDragStart = {
                                             startPos = textAnn.position
-                                            totalDrag = Offset.Zero
+                                            draggingTextId = textAnn.id
+                                            localDragOffset = Offset.Zero
                                         },
                                         onDrag = { _, dragAmount ->
-                                            totalDrag += dragAmount
-                                            onTextMoved(textAnn.id, startPos + totalDrag)
+                                            localDragOffset += dragAmount
                                         },
-                                        onDragEnd = {},
-                                        onDragCancel = {}
+                                        onDragEnd = {
+                                            onTextMoved(textAnn.id, startPos + localDragOffset)
+                                            draggingTextId = null
+                                            localDragOffset = Offset.Zero
+                                        },
+                                        onDragCancel = {
+                                            draggingTextId = null
+                                            localDragOffset = Offset.Zero
+                                        }
                                     )
                                 }
                             else Modifier.clickable { onTextSelected(textAnn.id) }
@@ -390,22 +428,28 @@ fun AnnotatablePdfPage(
                 )
 
                 if (isSelected && interactionsEnabled) {
-                    // Mesurer le texte pour connaître ses dimensions
-                    val textLayout = textMeasurer.measure(
-                        text = textAnn.text,
-                        style = androidx.compose.ui.text.TextStyle(
-                            fontSize = textAnn.textSizeSp.sp,
-                            fontFamily = when (textAnn.fontFamily) {
-                                "Serif" -> androidx.compose.ui.text.font.FontFamily.Serif
-                                "Monospace" -> androidx.compose.ui.text.font.FontFamily.Monospace
-                                else -> androidx.compose.ui.text.font.FontFamily.Default
-                            },
-                            fontWeight = if (textAnn.bold) androidx.compose.ui.text.font.FontWeight.Bold
-                            else androidx.compose.ui.text.font.FontWeight.Normal,
-                            fontStyle = if (textAnn.italic) androidx.compose.ui.text.font.FontStyle.Italic
-                            else androidx.compose.ui.text.font.FontStyle.Normal
+                    // Mesurer le texte pour connaître ses dimensions (mémisé pour éviter
+                    // les recalculs à chaque frame pendant le drag/redimensionnement)
+                    val textLayout = remember(
+                        textAnn.text, textAnn.textSizeSp, textAnn.fontFamily,
+                        textAnn.bold, textAnn.italic
+                    ) {
+                        textMeasurer.measure(
+                            text = textAnn.text,
+                            style = androidx.compose.ui.text.TextStyle(
+                                fontSize = textAnn.textSizeSp.sp,
+                                fontFamily = when (textAnn.fontFamily) {
+                                    "Serif" -> androidx.compose.ui.text.font.FontFamily.Serif
+                                    "Monospace" -> androidx.compose.ui.text.font.FontFamily.Monospace
+                                    else -> androidx.compose.ui.text.font.FontFamily.Default
+                                },
+                                fontWeight = if (textAnn.bold) androidx.compose.ui.text.font.FontWeight.Bold
+                                else androidx.compose.ui.text.font.FontWeight.Normal,
+                                fontStyle = if (textAnn.italic) androidx.compose.ui.text.font.FontStyle.Italic
+                                else androidx.compose.ui.text.font.FontStyle.Normal
+                            )
                         )
-                    )
+                    }
                     val textWidth = textLayout.size.width.toFloat()
                     val textHeight = textLayout.size.height.toFloat()
 
@@ -522,6 +566,8 @@ fun AnnotatablePdfPage(
                                                 handlePos.x - center.x,
                                                 handlePos.y - center.y
                                             ).coerceAtLeast(1f)
+                                            resizingTextId = textAnn.id
+                                            localResizeScale = 1f
                                         },
                                         onDrag = { change, _ ->
                                             val currentDist = kotlin.math.hypot(
@@ -529,10 +575,18 @@ fun AnnotatablePdfPage(
                                                 change.position.y - center.y
                                             )
                                             val ratio = (currentDist / startDist).coerceIn(0.3f, 3f)
-                                            onTextResize(textAnn.id, (startSize * ratio).coerceIn(8f, 72f))
+                                            localResizeScale = ratio
                                         },
-                                        onDragEnd = {},
-                                        onDragCancel = {}
+                                        onDragEnd = {
+                                            val finalSize = (startSize * localResizeScale).coerceIn(8f, 72f)
+                                            onTextResize(textAnn.id, finalSize)
+                                            resizingTextId = null
+                                            localResizeScale = 1f
+                                        },
+                                        onDragCancel = {
+                                            resizingTextId = null
+                                            localResizeScale = 1f
+                                        }
                                     )
                                 }
                         )
@@ -540,267 +594,98 @@ fun AnnotatablePdfPage(
                 }
             }
 
-            // Notes
+            // Notes : tap pour lire le contenu dans un popup ancré
+            val selectedNote = remember { mutableStateOf<NoteAnnotation?>(null) }
             annotations.notes.forEach { note ->
                 Box(
                     modifier = Modifier
                         .offset { intOffset(note.position.x, note.position.y) }
                         .size(28.dp)
                         .background(note.color, RoundedCornerShape(50))
-                        .border(1.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(50)),
+                        .border(1.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(50))
+                        .clickable {
+                            selectedNote.value = if (selectedNote.value?.id == note.id) null else note
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(text = "💬", fontSize = 14.sp)
                 }
-            }
-
-            // Calque de dessin avec vraie gomme (saveLayer + PorterDuff CLEAR)
-            if (isDrawingTool) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(currentTool) {
-                            var totalDragDist = 0f
-                            detectDragGestures(
-                                onDragStart = { offset ->
-                                    currentPoints = listOf(offset)
-                                    totalDragDist = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    currentPoints = currentPoints + change.position
-                                    totalDragDist += kotlin.math.hypot(dragAmount.x, dragAmount.y)
-                                },
-                                onDragEnd = {
-                                    // Drag négligeable = tap → désélectionner texte/lasso
-                                    if (totalDragDist < 10f) {
-                                        onTextSelected(null)
-                                        onLassoSelected(null)
-                                    } else if (currentPoints.size >= 2) {
-                                        when (currentTool) {
-                                            AnnotationTool.SELECT_RECT -> {
-                                                // Rectangle à partir du point de départ et du point final
-                                                val start = currentPoints.first()
-                                                val end = currentPoints.last()
-                                                val rect = listOf(
-                                                    start,
-                                                    Offset(end.x, start.y),
-                                                    end,
-                                                    Offset(start.x, end.y)
-                                                )
-                                                onLassoComplete(rect)
-                                            }
-                                            AnnotationTool.LASSO -> {
-                                                if (currentPoints.size >= 3) onLassoComplete(currentPoints)
-                                            }
-                                            else -> {
-                                                val path = Path().apply {
-                                                    moveTo(currentPoints.first().x, currentPoints.first().y)
-                                                    currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
-                                                }
-                                                onStrokeComplete(path)
-                                            }
-                                        }
-                                    }
-                                    currentPoints = emptyList()
-                                },
-                                onDragCancel = { currentPoints = emptyList() }
-                            )
-                        }
-                ) {
-                    // Lassos existants
-                    annotations.lassos.forEach { lasso ->
-                        if (lasso.points.size >= 3) {
-                            val path = Path().apply {
-                                moveTo(lasso.points.first().x, lasso.points.first().y)
-                                lasso.points.drop(1).forEach { lineTo(it.x, it.y) }
-                                close()
-                            }
-                            if (lasso.redacted) {
-                                // Rédigé : rempli de noir opaque
-                                drawPath(path = path, color = Color.Black)
-                            } else {
-                                val isSel = lasso.id == selectedLassoId
-                                drawPath(
-                                    path = path,
-                                    color = lasso.color.copy(alpha = if (isSel) 1f else 0.7f),
-                                    style = Stroke(
-                                        width = if (isSel) 3.dp.toPx() else 2.dp.toPx(),
-                                        cap = StrokeCap.Round,
-                                        join = StrokeJoin.Round,
-                                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                                            floatArrayOf(8f, 4f), 0f
-                                        )
-                                    )
-                                )
-                                // Fond semi-transparent
-                                drawPath(
-                                    path = path,
-                                    color = lasso.color.copy(alpha = if (isSel) 0.15f else 0.08f)
-                                )
-                            }
-                        }
-                    }
-
-                    // Lasso / sélection en cours
-                    if ((strokeStyle == StrokeStyle.LASSO) && currentPoints.size >= 2) {
-                        val path = Path().apply {
-                            if (currentTool == AnnotationTool.SELECT_RECT) {
-                                // Rectangle depuis le point de départ au point actuel
-                                val start = currentPoints.first()
-                                val end = currentPoints.last()
-                                addRect(
-                                    androidx.compose.ui.geometry.Rect(
-                                        offset = Offset(minOf(start.x, end.x), minOf(start.y, end.y)),
-                                        size = androidx.compose.ui.geometry.Size(
-                                            kotlin.math.abs(end.x - start.x),
-                                            kotlin.math.abs(end.y - start.y)
-                                        )
-                                    )
-                                )
-                            } else {
-                                moveTo(currentPoints.first().x, currentPoints.first().y)
-                                currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
-                            }
-                        }
-                        drawPath(
-                            path = path,
-                            color = toolStyle.color,
-                            style = Stroke(
-                                width = 2.dp.toPx(),
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round,
-                                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                                    floatArrayOf(8f, 4f), 0f
-                                )
-                            )
+                // Popup de lecture ancré à la note sélectionnée (dans le Box transformé)
+                if (selectedNote.value?.id == note.id) {
+                    Surface(
+                        modifier = Modifier
+                            .offset { intOffset(note.position.x + 32.dp.toPx(), note.position.y) }
+                            .widthIn(max = 240.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        shadowElevation = 4.dp,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
+                    ) {
+                        Text(
+                            text = note.note,
+                            modifier = Modifier.padding(8.dp),
+                            style = MaterialTheme.typography.bodySmall
                         )
-                    }
-
-                    drawIntoCanvas { composeCanvas ->
-                        val c = composeCanvas.nativeCanvas
-                        c.saveLayer(null, null, android.graphics.Canvas.ALL_SAVE_FLAG)
-
-                        fun androidColor(color: Color): Int = android.graphics.Color.argb(
-                            (color.alpha * 255).toInt(),
-                            (color.red * 255).toInt(),
-                            (color.green * 255).toInt(),
-                            (color.blue * 255).toInt()
-                        )
-
-                        // Strokes normaux
-                        annotations.strokes.filter { !it.isEraser }.forEach { stroke ->
-                            val paint = android.graphics.Paint().apply {
-                                isAntiAlias = true
-                                style = android.graphics.Paint.Style.STROKE
-                                strokeWidth = stroke.strokeWidth
-                                strokeCap = android.graphics.Paint.Cap.ROUND
-                                strokeJoin = android.graphics.Paint.Join.ROUND
-                                color = androidColor(if (stroke.isHighlighter) stroke.color.copy(alpha = 0.4f) else stroke.color)
-                            }
-                            c.drawPath(stroke.path.asAndroidPath(), paint)
-                        }
-
-                        // Gommes : CLEAR dans le layer → révèle le PDF
-                        annotations.strokes.filter { it.isEraser }.forEach { stroke ->
-                            val paint = android.graphics.Paint().apply {
-                                isAntiAlias = true
-                                style = android.graphics.Paint.Style.STROKE
-                                strokeWidth = stroke.strokeWidth * 4
-                                strokeCap = android.graphics.Paint.Cap.ROUND
-                                strokeJoin = android.graphics.Paint.Join.ROUND
-                                xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-                            }
-                            c.drawPath(stroke.path.asAndroidPath(), paint)
-                        }
-
-                        // Trait en cours
-                        if (currentPoints.size >= 2) {
-                            val path = Path().apply {
-                                moveTo(currentPoints.first().x, currentPoints.first().y)
-                                currentPoints.drop(1).forEach { lineTo(it.x, it.y) }
-                            }
-                            when (strokeStyle) {
-                                StrokeStyle.ERASER -> {
-                                    val paint = android.graphics.Paint().apply {
-                                        isAntiAlias = true
-                                        style = android.graphics.Paint.Style.STROKE
-                                        strokeWidth = strokeWidthPx * 4
-                                        strokeCap = android.graphics.Paint.Cap.ROUND
-                                        strokeJoin = android.graphics.Paint.Join.ROUND
-                                        xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-                                    }
-                                    c.drawPath(path.asAndroidPath(), paint)
-                                }
-                                StrokeStyle.HIGHLIGHT -> {
-                                    val paint = android.graphics.Paint().apply {
-                                        isAntiAlias = true
-                                        style = android.graphics.Paint.Style.STROKE
-                                        strokeWidth = strokeWidthPx * 3
-                                        strokeCap = android.graphics.Paint.Cap.ROUND
-                                        strokeJoin = android.graphics.Paint.Join.ROUND
-                                        color = androidColor(toolStyle.color.copy(alpha = 0.4f))
-                                    }
-                                    c.drawPath(path.asAndroidPath(), paint)
-                                }
-                                StrokeStyle.REDACT -> {
-                                    val paint = android.graphics.Paint().apply {
-                                        isAntiAlias = true
-                                        style = android.graphics.Paint.Style.STROKE
-                                        strokeWidth = strokeWidthPx * 6
-                                        strokeCap = android.graphics.Paint.Cap.SQUARE
-                                        strokeJoin = android.graphics.Paint.Join.MITER
-                                        color = android.graphics.Color.BLACK
-                                    }
-                                    c.drawPath(path.asAndroidPath(), paint)
-                                }
-                                StrokeStyle.MEASURE -> {
-                                    val start = currentPoints.first()
-                                    val end = currentPoints.last()
-                                    val paint = android.graphics.Paint().apply {
-                                        isAntiAlias = true
-                                        style = android.graphics.Paint.Style.STROKE
-                                        strokeWidth = 2.dp.toPx()
-                                        strokeCap = android.graphics.Paint.Cap.ROUND
-                                        color = androidColor(toolStyle.color)
-                                    }
-                                    c.drawLine(start.x, start.y, end.x, end.y, paint)
-                                    val dotPaint = android.graphics.Paint().apply {
-                                        isAntiAlias = true
-                                        color = androidColor(toolStyle.color)
-                                    }
-                                    c.drawCircle(start.x, start.y, 6.dp.toPx(), dotPaint)
-                                    c.drawCircle(end.x, end.y, 6.dp.toPx(), dotPaint)
-                                    val distancePx = kotlin.math.hypot(end.x - start.x, end.y - start.y)
-                                    val distanceDp = with(density) { distancePx.toDp() }
-                                    val textPaint = android.graphics.Paint().apply {
-                                        isAntiAlias = true
-                                        color = androidColor(toolStyle.color)
-                                        textSize = with(density) { 14.sp.toPx() }
-                                    }
-                                    c.drawText(
-                                        "${distanceDp.value.toInt()} dp",
-                                        (start.x + end.x) / 2f,
-                                        (start.y + end.y) / 2f - 10.dp.toPx(),
-                                        textPaint
-                                    )
-                                }
-                                else -> {
-                                    val paint = android.graphics.Paint().apply {
-                                        isAntiAlias = true
-                                        style = android.graphics.Paint.Style.STROKE
-                                        strokeWidth = if (strokeStyle == StrokeStyle.UNDERLINE || strokeStyle == StrokeStyle.STRIKE) 2.dp.toPx() else strokeWidthPx
-                                        strokeCap = android.graphics.Paint.Cap.ROUND
-                                        strokeJoin = android.graphics.Paint.Join.ROUND
-                                        color = androidColor(toolStyle.color)
-                                    }
-                                    c.drawPath(path.asAndroidPath(), paint)
-                                }
-                            }
-                        }
-
-                        c.restore()
                     }
                 }
+            }
+
+            // Rects des zones de texte pour le snapping du surligneur
+            // (mesure de chaque TextAnnotation avec TextMeasurer)
+            val textRects = remember(annotations.texts) {
+                annotations.texts.map { ann ->
+                    val layout = textMeasurer.measure(
+                        text = ann.text,
+                        style = androidx.compose.ui.text.TextStyle(
+                            fontSize = ann.textSizeSp.sp,
+                            fontFamily = when (ann.fontFamily) {
+                                "Serif" -> androidx.compose.ui.text.font.FontFamily.Serif
+                                "Monospace" -> androidx.compose.ui.text.font.FontFamily.Monospace
+                                else -> androidx.compose.ui.text.font.FontFamily.Default
+                            },
+                            fontWeight = if (ann.bold) androidx.compose.ui.text.font.FontWeight.Bold
+                            else androidx.compose.ui.text.font.FontWeight.Normal,
+                            fontStyle = if (ann.italic) androidx.compose.ui.text.font.FontStyle.Italic
+                            else androidx.compose.ui.text.font.FontStyle.Normal
+                        )
+                    )
+                    androidx.compose.ui.geometry.Rect(
+                        left = ann.position.x,
+                        top = ann.position.y,
+                        right = ann.position.x + layout.size.width,
+                        bottom = ann.position.y + layout.size.height
+                    )
+                }
+            }
+
+            // Calque de dessin isolé (DrawingLayer) — état local pour la fluidité
+            if (isDrawingTool || annotations.strokes.isNotEmpty() || annotations.lassos.isNotEmpty()) {
+                // Centre de redimensionnement du lasso en cours (centre de son bbox)
+                val resizingLassoCenter = annotations.lassos
+                    .firstOrNull { it.id == resizingLassoId }
+                    ?.let { l ->
+                        val xs = l.points.map { it.x }
+                        val ys = l.points.map { it.y }
+                        Offset(
+                            ((xs.minOrNull() ?: 0f) + (xs.maxOrNull() ?: 0f)) / 2f,
+                            ((ys.minOrNull() ?: 0f) + (ys.maxOrNull() ?: 0f)) / 2f
+                        )
+                    } ?: Offset.Zero
+                DrawingLayer(
+                    annotations = annotations,
+                    currentTool = currentTool,
+                    toolStyle = toolStyle,
+                    selectedLassoId = selectedLassoId,
+                    onStrokeComplete = onStrokeComplete,
+                    onLassoComplete = onLassoComplete,
+                    onTextSelected = onTextSelected,
+                    onLassoSelected = onLassoSelected,
+                    draggingLassoId = draggingLassoId,
+                    localLassoDragOffset = localLassoDragOffset,
+                    resizingLassoId = resizingLassoId,
+                    localLassoResizeScale = localLassoResizeScale,
+                    lassoResizeCenter = resizingLassoCenter,
+                    textRects = textRects
+                )
             }
 
             // Champ de texte inline (création sans popup)
@@ -824,7 +709,17 @@ fun AnnotatablePdfPage(
                         onValueChange = onInlineTextChange,
                         modifier = Modifier
                             .width(200.dp)
-                            .focusRequester(focusRequester),
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { focusState ->
+                                if (!focusState.isFocused) {
+                                    // Click-away : valider ou purger selon le contenu
+                                    if (inlineTextContent.isBlank()) {
+                                        onInlineTextCancel()
+                                    } else {
+                                        onInlineTextSave(inlineTextContent)
+                                    }
+                                }
+                            },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium,
                         colors = androidx.compose.material3.TextFieldDefaults.colors(
@@ -860,7 +755,7 @@ fun AnnotatablePdfPage(
                 }
             }
 
-            // Zones interactives pour les lassos (tap pour sélectionner)
+            // Zones interactives pour les lassos : sélection, Bounding Box avec poignées
             if (interactionsEnabled) {
                 annotations.lassos.forEach { lasso ->
                     if (lasso.points.size >= 3 && !lasso.redacted) {
@@ -871,18 +766,116 @@ fun AnnotatablePdfPage(
                         val right = xs.maxOrNull() ?: 0f
                         val bottom = ys.maxOrNull() ?: 0f
                         val isSel = lasso.id == selectedLassoId
-                        Box(
-                            modifier = Modifier
-                                .offset { intOffset(left, top) }
-                                .width(with(density) { (right - left).coerceAtLeast(1f).toDp() })
-                                .height(with(density) { (bottom - top).coerceAtLeast(1f).toDp() })
-                                .clickable { onLassoSelected(if (isSel) null else lasso.id) }
-                        )
+                        // Appliquer le drag offset local à l'affichage de la bbox
+                        val dragDx = if (draggingLassoId == lasso.id) localLassoDragOffset.x else 0f
+                        val dragDy = if (draggingLassoId == lasso.id) localLassoDragOffset.y else 0f
+                        val dispLeft = left + dragDx
+                        val dispTop = top + dragDy
+                        val dispRight = right + dragDx
+                        val dispBottom = bottom + dragDy
+                        val bboxWidth = (dispRight - dispLeft).coerceAtLeast(1f)
+                        val bboxHeight = (dispBottom - dispTop).coerceAtLeast(1f)
+                        val bboxCenter = Offset((dispLeft + dispRight) / 2f, (dispTop + dispBottom) / 2f)
+
                         if (isSel) {
+                            // ===== Bounding Box : cadre bleu continu + 4 poignées =====
+                            // Cadre bleu continu (pas de pointillés pour la bbox active)
+                            Box(
+                                modifier = Modifier
+                                    .offset { intOffset(dispLeft, dispTop) }
+                                    .width(with(density) { bboxWidth.toDp() })
+                                    .height(with(density) { bboxHeight.toDp() })
+                                    .border(1.5.dp, Color(0xFF2563EB))
+                            )
+                            // Zone de déplacement : drag à l'intérieur du cadre
+                            Box(
+                                modifier = Modifier
+                                    .offset { intOffset(dispLeft, dispTop) }
+                                    .width(with(density) { bboxWidth.toDp() })
+                                    .height(with(density) { bboxHeight.toDp() })
+                                    .pointerInput(lasso.id) {
+                                        var startOffset = Offset.Zero
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                draggingLassoId = lasso.id
+                                                localLassoDragOffset = Offset.Zero
+                                            },
+                                            onDrag = { _, dragAmount ->
+                                                localLassoDragOffset += dragAmount
+                                            },
+                                            onDragEnd = {
+                                                val newPoints = lasso.points.map {
+                                                    Offset(it.x + localLassoDragOffset.x, it.y + localLassoDragOffset.y)
+                                                }
+                                                onLassoMoved(lasso.id, newPoints)
+                                                draggingLassoId = null
+                                                localLassoDragOffset = Offset.Zero
+                                            },
+                                            onDragCancel = {
+                                                draggingLassoId = null
+                                                localLassoDragOffset = Offset.Zero
+                                            }
+                                        )
+                                    }
+                            )
+                            // 4 poignées de redimensionnement aux coins
+                            val handleRadius = with(density) { 10.dp.toPx() }
+                            val corners = listOf(
+                                Offset(dispLeft, dispTop),     // haut-gauche
+                                Offset(dispRight, dispTop),    // haut-droit
+                                Offset(dispRight, dispBottom), // bas-droit
+                                Offset(dispLeft, dispBottom)   // bas-gauche
+                            )
+                            corners.forEach { corner ->
+                                // Cercle blanc avec bordure bleue
+                                Box(
+                                    modifier = Modifier
+                                        .offset { intOffset(corner.x - handleRadius, corner.y - handleRadius) }
+                                        .size(with(density) { (handleRadius * 2).toDp() })
+                                        .background(Color.White, RoundedCornerShape(50))
+                                        .border(1.5.dp, Color(0xFF2563EB), RoundedCornerShape(50))
+                                        .pointerInput(lasso.id, corner) {
+                                            val startDist = kotlin.math.hypot(
+                                                corner.x - bboxCenter.x,
+                                                corner.y - bboxCenter.y
+                                            ).coerceAtLeast(1f)
+                                            detectDragGestures(
+                                                onDragStart = {
+                                                    resizingLassoId = lasso.id
+                                                    localLassoResizeScale = 1f
+                                                },
+                                                onDrag = { change, _ ->
+                                                    val currentDist = kotlin.math.hypot(
+                                                        change.position.x - bboxCenter.x,
+                                                        change.position.y - bboxCenter.y
+                                                    )
+                                                    localLassoResizeScale =
+                                                        (currentDist / startDist).coerceIn(0.2f, 5f)
+                                                },
+                                                onDragEnd = {
+                                                    val s = localLassoResizeScale
+                                                    val newPoints = lasso.points.map {
+                                                        Offset(
+                                                            bboxCenter.x + (it.x - bboxCenter.x) * s,
+                                                            bboxCenter.y + (it.y - bboxCenter.y) * s
+                                                        )
+                                                    }
+                                                    onLassoResized(lasso.id, newPoints)
+                                                    resizingLassoId = null
+                                                    localLassoResizeScale = 1f
+                                                },
+                                                onDragCancel = {
+                                                    resizingLassoId = null
+                                                    localLassoResizeScale = 1f
+                                                }
+                                            )
+                                        }
+                                )
+                            }
                             // Menu contextuel au-dessus de la sélection
                             Row(
                                 modifier = Modifier
-                                    .offset { intOffset(left, (top - 48.dp.toPx()).coerceAtLeast(0f)) }
+                                    .offset { intOffset(dispLeft, (dispTop - 48.dp.toPx()).coerceAtLeast(0f)) }
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
@@ -898,6 +891,15 @@ fun AnnotatablePdfPage(
                                     onLassoSelected(null)
                                 }
                             }
+                        } else {
+                            // Zone de tap pour sélectionner (quand non sélectionné)
+                            Box(
+                                modifier = Modifier
+                                    .offset { intOffset(left, top) }
+                                    .width(with(density) { (right - left).coerceAtLeast(1f).toDp() })
+                                    .height(with(density) { (bottom - top).coerceAtLeast(1f).toDp() })
+                                    .clickable { onLassoSelected(lasso.id) }
+                            )
                         }
                     }
                 }

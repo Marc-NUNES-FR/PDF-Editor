@@ -11,18 +11,19 @@ import androidx.compose.runtime.setValue
 import org.marc.documents.editor.navigation.PdfReaderApp
 import org.marc.documents.editor.ui.theme.DocumentsEditorTheme
 
-/** URI d'un PDF à ouvrir en attente (via « Ouvrir avec »). */
-object PendingOpenFile {
-    var uri by mutableStateOf<Uri?>(null)
-}
-
 class MainActivity : ComponentActivity() {
+    /** URI d'un PDF à ouvrir via « Ouvrir avec » — hoisted State, pas de singleton. */
+    private var pendingOpenUri by mutableStateOf<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleOpenIntent(intent)
         setContent {
             DocumentsEditorTheme {
-                PdfReaderApp()
+                PdfReaderApp(
+                    pendingOpenUri = pendingOpenUri,
+                    onPendingOpenUriConsumed = { pendingOpenUri = null }
+                )
             }
         }
     }
@@ -36,7 +37,7 @@ class MainActivity : ComponentActivity() {
         if (intent.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
                 if (intent.type == "application/pdf" || uri.toString().endsWith(".pdf", ignoreCase = true)) {
-                    PendingOpenFile.uri = uri
+                    pendingOpenUri = uri
                 }
             }
         }

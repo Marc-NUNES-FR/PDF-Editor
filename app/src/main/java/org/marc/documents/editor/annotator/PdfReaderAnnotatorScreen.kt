@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.window.Popup
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -255,7 +259,7 @@ fun PdfReaderAnnotatorRoute(
                         currentTool = state.selectedTool,
                         toolStyle = state.toolStyle,
                         selectedTextId = state.selectedTextAnnotationId,
-                        onStrokeComplete = { path ->
+                        onStrokeComplete = { path, points ->
                             val isEraser = state.selectedTool == AnnotationTool.ERASER
                             val isHighlighter = state.selectedTool == AnnotationTool.HIGHLIGHTER
                             viewModel.addStroke(
@@ -266,7 +270,8 @@ fun PdfReaderAnnotatorRoute(
                                     color = state.toolStyle.color,
                                     strokeWidth = with(density) { state.toolStyle.strokeWidthDp.dp.toPx() },
                                     isHighlighter = isHighlighter,
-                                    isEraser = isEraser
+                                    isEraser = isEraser,
+                                    points = points
                                 )
                             )
                         },
@@ -288,11 +293,13 @@ fun PdfReaderAnnotatorRoute(
                                 id = id
                             ) { it.copy(position = newPos) }
                         },
-                        onEditText = { id ->
-                            viewModel.selectTextAnnotation(activeTab.id, activeTab.currentPage, id)
-                        },
                         onEditContent = { id ->
                             editingContentTextId = id
+                            // Ouvrir le champ inline à la position du texte pour édition in-place
+                            state.textAnnotationById(activeTab.id, activeTab.currentPage, id)?.let { ann ->
+                                inlineTextPosition = ann.position
+                                inlineTextContent = ann.text
+                            }
                         },
                         onOpenStylePanel = { id ->
                             viewModel.selectTextAnnotation(activeTab.id, activeTab.currentPage, id)
@@ -300,9 +307,6 @@ fun PdfReaderAnnotatorRoute(
                         },
                         onDuplicateText = { id ->
                             viewModel.duplicateTextAnnotation(activeTab.id, activeTab.currentPage, id)
-                        },
-                        onRotateText = { id ->
-                            viewModel.rotateTextAnnotation(activeTab.id, activeTab.currentPage, id)
                         },
                         onDeleteText = { id ->
                             viewModel.deleteTextAnnotation(activeTab.id, activeTab.currentPage, id)
@@ -320,13 +324,6 @@ fun PdfReaderAnnotatorRoute(
                                 pageIndex = activeTab.currentPage,
                                 id = id
                             ) { it.copy(rotationDegrees = degrees) }
-                        },
-                        onTextStyleUpdate = { id, updated ->
-                            viewModel.updateTextAnnotation(
-                                tabId = activeTab.id,
-                                pageIndex = activeTab.currentPage,
-                                id = id
-                            ) { updated }
                         },
                         onLassoComplete = { points ->
                             viewModel.addLasso(
@@ -346,22 +343,41 @@ fun PdfReaderAnnotatorRoute(
                         onLassoDelete = { id ->
                             viewModel.deleteLasso(activeTab.id, activeTab.currentPage, id)
                         },
+                        onLassoMoved = { id, newPoints ->
+                            viewModel.updateLassoPoints(activeTab.id, activeTab.currentPage, id, newPoints)
+                        },
+                        onLassoResized = { id, newPoints ->
+                            viewModel.updateLassoPoints(activeTab.id, activeTab.currentPage, id, newPoints)
+                        },
                         inlineTextPosition = inlineTextPosition,
                         inlineTextContent = inlineTextContent,
                         onInlineTextChange = { inlineTextContent = it },
                         onInlineTextSave = { text ->
+                            val editingId = editingContentTextId
                             state.activeTabId?.let { tabId ->
-                                inlineTextPosition?.let { pos ->
-                                    viewModel.addText(
+                                if (editingId != null) {
+                                    // Mode édition : mettre à jour le texte existant
+                                    viewModel.updateTextAnnotation(
                                         tabId = tabId,
-                                        annotation = TextAnnotation(
-                                            pageIndex = state.activeTab?.currentPage ?: 0,
-                                            text = text,
-                                            position = pos,
-                                            color = state.toolStyle.color,
-                                            textSizeSp = 16f
-                                        )
+                                        pageIndex = state.activeTab?.currentPage ?: 0,
+                                        id = editingId,
+                                        transform = { it.copy(text = text) }
                                     )
+                                    editingContentTextId = null
+                                } else {
+                                    // Mode création : ajouter une nouvelle annotation
+                                    inlineTextPosition?.let { pos ->
+                                        viewModel.addText(
+                                            tabId = tabId,
+                                            annotation = TextAnnotation(
+                                                pageIndex = state.activeTab?.currentPage ?: 0,
+                                                text = text,
+                                                position = pos,
+                                                color = state.toolStyle.color,
+                                                textSizeSp = 16f
+                                            )
+                                        )
+                                    }
                                 }
                             }
                             inlineTextPosition = null
@@ -370,7 +386,9 @@ fun PdfReaderAnnotatorRoute(
                         onInlineTextCancel = {
                             inlineTextPosition = null
                             inlineTextContent = ""
+                            editingContentTextId = null
                         },
+                        editingTextId = editingContentTextId,
                         interactionsEnabled = state.mode != ReaderMode.VIEW,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -402,27 +420,60 @@ fun PdfReaderAnnotatorRoute(
     }
 
     if (showNoteDialog && state.activeTabId != null && noteDialogPosition != null) {
-        NoteInputDialog(
-            onSave = { note ->
-                state.activeTabId?.let { tabId ->
-                    viewModel.addNote(
-                        tabId = tabId,
-                        note = NoteAnnotation(
-                            pageIndex = state.activeTab?.currentPage ?: 0,
-                            position = noteDialogPosition!!,
-                            note = note,
-                            color = state.toolStyle.color
-                        )
+        var noteText by remember { mutableStateOf("") }
+        val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+        LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        Popup(
+            offset = androidx.compose.ui.unit.IntOffset(
+                noteDialogPosition!!.x.toInt(),
+                noteDialogPosition!!.y.toInt()
+            )
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                shadowElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest
+            ) {
+                Column(modifier = Modifier.padding(8.dp)) {
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        placeholder = { Text("Note...") },
+                        modifier = Modifier
+                            .width(240.dp)
+                            .focusRequester(focusRequester),
+                        singleLine = false,
+                        maxLines = 4
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = {
+                            showNoteDialog = false
+                            noteDialogPosition = null
+                        }) { Text("Annuler") }
+                        TextButton(onClick = {
+                            if (noteText.isNotBlank()) {
+                                state.activeTabId?.let { tabId ->
+                                    viewModel.addNote(
+                                        tabId = tabId,
+                                        note = NoteAnnotation(
+                                            pageIndex = state.activeTab?.currentPage ?: 0,
+                                            position = noteDialogPosition!!,
+                                            note = noteText.trim(),
+                                            color = state.toolStyle.color
+                                        )
+                                    )
+                                }
+                            }
+                            showNoteDialog = false
+                            noteDialogPosition = null
+                        }) { Text("OK") }
+                    }
                 }
-                showNoteDialog = false
-                noteDialogPosition = null
-            },
-            onDismiss = {
-                showNoteDialog = false
-                noteDialogPosition = null
             }
-        )
+        }
     }
 
     if (state.showCustomizeDialog) {
@@ -442,55 +493,36 @@ fun PdfReaderAnnotatorRoute(
         }
     }
 
-    // Dialogue d'édition du CONTENU texte (icône ✏️) — juste le texte
-    val editingContentAnn = activeTabForText?.let { tab ->
-        editingContentTextId?.let { id -> state.textAnnotationById(tab.id, tab.currentPage, id) }
-    }
-    if (editingContentAnn != null && activeTabForText != null) {
-        var content by remember { mutableStateOf(editingContentAnn.text) }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { editingContentTextId = null },
-            title = { Text("Modifier le texte") },
-            text = {
-                androidx.compose.material3.OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.updateTextAnnotation(
-                        tabId = activeTabForText.id,
-                        pageIndex = activeTabForText.currentPage,
-                        id = editingContentAnn.id
-                    ) { it.copy(text = content) }
-                    editingContentTextId = null
-                }) { Text("OK") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingContentTextId = null }) { Text("Annuler") }
-            }
-        )
-    }
+    // Édition du contenu texte : utilise le champ inline dans AnnotatablePdfPage
+    // (in-place editing, pas de AlertDialog — voir spec UX)
 
-    // Panneau de style complet (icône 🎨)
+    // Panneau de style complet (icône 🎨) — panneau flottant non bloquant
+    // en bas de l'écran, ne masque pas le document comme un modal.
     if (showStylePanel && selectedTextAnn != null && activeTabForText != null) {
-        androidx.compose.material3.ModalBottomSheet(
-            onDismissRequest = { showStylePanel = false }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            TextStylePanel(
-                annotation = selectedTextAnn,
-                onDismiss = { showStylePanel = false },
-                onUpdate = { updated ->
-                    viewModel.updateTextAnnotation(
-                        tabId = activeTabForText.id,
-                        pageIndex = activeTabForText.currentPage,
-                        id = updated.id
-                    ) { updated }
-                }
-            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextStylePanel(
+                    annotation = selectedTextAnn,
+                    onDismiss = { showStylePanel = false },
+                    onUpdate = { updated ->
+                        viewModel.updateTextAnnotation(
+                            tabId = activeTabForText.id,
+                            pageIndex = activeTabForText.currentPage,
+                            id = updated.id
+                        ) { updated }
+                    }
+                )
+            }
         }
     }
 }
@@ -824,64 +856,6 @@ fun ToolStylePopover(
             )
         }
     }
-}
-
-@Composable
-fun TextInputDialog(
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Ajouter du texte") },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                placeholder = { Text("Entrez votre texte") },
-                singleLine = false,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { if (text.isNotBlank()) onSave(text.trim()) }) {
-                Text("AJOUTER")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("ANNULER") }
-        }
-    )
-}
-
-@Composable
-fun NoteInputDialog(
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Ajouter une note") },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                placeholder = { Text("Entrez votre note") },
-                singleLine = false,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { if (text.isNotBlank()) onSave(text.trim()) }) {
-                Text("AJOUTER")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("ANNULER") }
-        }
-    )
 }
 
 private fun androidx.compose.ui.graphics.Color.toArgbCompat(): Int {
